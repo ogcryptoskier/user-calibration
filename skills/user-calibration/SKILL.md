@@ -171,8 +171,11 @@ Act via Playbook. Patterns = priors, not verdicts. Never act on Hypotheses.
    `NOOP`. Touch zero bytes and run zero Git commands.
 
 ### Step 2 — Cold-Start vs. Blind Extraction
-- **Cold-start (Run 1 — `CALIBRATION.md` does not exist yet):**
-  1. Extract episodes from the bounded lookback window (default 14 days).
+- **Cold-start (Run 1 — `CALIBRATION.md` does not exist yet, or `last_evidence_incorporated: none`):**
+  1. Extract episodes from the bounded lookback window (default 14 days). If
+     stdout would be truncated by the shell, pass `--output <tmp-file>` to
+     `extract_transcript.py`, read the file in full, and delete `<tmp-file>`
+     before exiting.
   2. Read `IDENTITY.md`, `SOUL.md`, `AGENTS.md`, and any allowlisted external
      baseline memory strictly as contrast context.
   3. You may write **only** initial `Playbook` defaults grounded in observed
@@ -243,8 +246,8 @@ Verify every candidate change passes all checks before writing:
      `NOOP branch` (or keep file on disk without committing and note `branch`).
    - Verify `git diff --cached --name-only` is empty (never piggyback unrelated
      staged files).
-   - Commit **only** `CALIBRATION.md`:
-     `git commit -m "chore(calibration): update CALIBRATION.md" -- CALIBRATION.md`
+   - Stage and commit **only** `CALIBRATION.md`:
+     `git add -- CALIBRATION.md && git commit -m "chore(calibration): update CALIBRATION.md" -- CALIBRATION.md`
    - Never pass `--no-verify`, never touch unrelated dirty files, and never
      `git push`. If a pre-commit hook fails, leave the file uncommitted and exit
      `ERROR hook`.

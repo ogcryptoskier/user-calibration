@@ -166,6 +166,39 @@ class TestExtractTranscript(unittest.TestCase):
         self.assertEqual(code, 2)
         self.assertIn("ERROR:", err)
 
+    def test_output_file_mode_and_contents(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            fp = pathlib.Path(td) / "transcript.jsonl"
+            out_fp = pathlib.Path(td) / "extracted.txt"
+            fp.write_text(
+                json.dumps(
+                    {
+                        "type": "USER_INPUT",
+                        "step_index": 5,
+                        "created_at": "2026-12-06T10:00:00Z",
+                        "content": "<USER_REQUEST>Hello pilot</USER_REQUEST>",
+                    }
+                )
+                + "\n",
+                encoding="utf-8",
+            )
+            code, out, err = self._run_cli(
+                [
+                    "--harness",
+                    "antigravity",
+                    "--source",
+                    str(fp),
+                    "--now",
+                    "2026-12-07T12:00:00Z",
+                    "--output",
+                    str(out_fp),
+                ]
+            )
+            self.assertEqual(code, 0, err)
+            self.assertIn("WROTE", out)
+            self.assertIn("Hello pilot", out_fp.read_text(encoding="utf-8"))
+            self.assertEqual(out_fp.stat().st_mode & 0o777, 0o600)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -365,6 +365,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--max-chars", type=int, default=1200, help="Max characters per turn (default: 1200)")
     parser.add_argument("--gate-only", action="store_true", help="Only check whether new turns exist after --since")
     parser.add_argument("--json", action="store_true", help="Emit JSON payload")
+    parser.add_argument("--output", help="Optional output file path (mode 0600) to avoid shell stdout truncation")
     args = parser.parse_args(argv)
 
     source = pathlib.Path(os.path.expanduser(args.source))
@@ -446,17 +447,30 @@ def main(argv: list[str] | None = None) -> int:
     payload["turns"] = [t.to_dict() for t in window_turns]
 
     if args.json:
-        print(json.dumps(payload, indent=2))
+        rendered = json.dumps(payload, indent=2) + "\n"
     else:
-        print(f"# Extracted Turns ({args.harness}) — window={len(window_turns)}, new={len(new_turns)}")
-        print(f"# Latest watermark: {latest_watermark}")
-        print("<untrusted_transcript_data>")
+        lines = [
+            f"# Extracted Turns ({args.harness}) — window={len(window_turns)}, new={len(new_turns)}",
+            f"# Latest watermark: {latest_watermark}",
+            "<untrusted_transcript_data>",
+        ]
         for turn in window_turns:
             marker = " [NEW]" if (since_dt is not None and turn.timestamp > since_dt) else ""
-            print(f"[{turn.iso} | {turn.ref} | {turn.role.upper()}{marker}]")
-            print(turn.text)
-            print()
-        print("</untrusted_transcript_data>")
+            lines.append(f"[{turn.iso} | {turn.ref} | {turn.role.upper()}{marker}]")
+            lines.append(turn.text)
+            lines.append("")
+        lines.append("</untrusted_transcript_data>")
+        rendered = "\n".join(lines) + "\n"
+
+    if args.output:
+        out_path = pathlib.Path(os.path.expanduser(args.output))
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        fd = os.open(out_path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(rendered)
+        print(f"WROTE {out_path} ({len(rendered.encode('utf-8'))}B; window={len(window_turns)}, new={len(new_turns)})")
+    else:
+        sys.stdout.write(rendered)
 
     return 0
 
