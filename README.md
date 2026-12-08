@@ -55,11 +55,12 @@ Most existing flat-file user profiles (`USER.md`) and built-in auto-memories dec
 
 You do not need a one-repo-per-agent layout, `SOUL.md`, or `IDENTITY.md`. This works in any normal Git repository with an `AGENTS.md` or `CLAUDE.md` (if `SOUL.md` or `IDENTITY.md` exist, the skill reads them as optional charter context). Python 3.9+ standard library only; no external packages or background servers.
 
-| Harness | Transcript source for `extract_transcript.py` | Repo scoping |
+| Harness | Transcript source | Repo scoping |
 | --- | --- | --- |
 | **Codex** | `~/.codex/sessions` directory (or single `.jsonl`) | Required `--repo-cwd` matched against `session_meta.cwd` |
 | **Claude Code** | `~/.claude/projects/<project-slug>` directory (or `.jsonl`) | `--repo-cwd` matched against record `cwd` |
 | **Antigravity** | `<brain-dir>/<conversation-id>/.system_generated/logs/transcript.jsonl` | Scoped per conversation file |
+| **Grok Bots** | Native bot conversation history (or exported JSONL via `--harness generic`) | Scoped to that bot's primary conversation |
 | **Generic / custom** | Any JSONL with `{timestamp, role, content}` | Optional `--repo-cwd` |
 
 Do not deploy on a harness until step 1 below succeeds. If a scheduled run cannot read real transcripts, an LLM asked to reflect will quietly confabulate from `CALIBRATION.md` itself.
@@ -89,7 +90,7 @@ python3 scripts/extract_transcript.py \
   --gate-only
 ```
 
-Expected output when recent turns exist: `HAS_NEW_EVIDENCE` (exit `0`). If the path is wrong or unscoped, it exits `2` with `ERROR: ...`.
+Expected output when recent turns exist: `HAS_NEW_EVIDENCE` (exit `0`). If the path is wrong or unscoped, it exits `2` with `ERROR: ...`. On **Grok Bots** (which do not store local JSONL files on disk), run one manual test of the native routine first to confirm it can read the last 14 days of the bot's primary conversation rather than an empty routine thread.
 
 ### 2. Add the live rules once
 

@@ -40,7 +40,22 @@ Validate with `python3 <abs-path-to>/scripts/lint_calibration.py <abs-repo-path>
 Silent to the user. Final output exactly one line: NOOP | EDIT <ids> | ERROR <reason>.
 ```
 
-## 4. Other Harnesses (Grok Bots / Custom)
+## 4. Grok Bots (Native Routine)
+
+Grok Bots do not store local JSONL transcripts on disk. Verify with one manual
+test run that the scheduled routine can read the last 14 days of the bot's
+primary conversation (not just an empty routine thread), then schedule:
+
+```text
+Run skill: <abs-path-to>/skills/user-calibration/SKILL.md in repo <abs-repo-path>. TZ=<IANA-timezone>.
+Harness=grok. Write only if CALIBRATION.md reflector_harness matches (or on Cold-Start Run 1); else read-only NOOP.
+Evidence: review the last 14 days of this bot's primary conversation history natively (or export to a temp JSONL file, run `extract_transcript.py --harness generic`, and delete the temp file). Unreadable -> ERROR, never synthesize.
+Optional baseline_memory_allowlist (read-only contrast): <comma-separated paths or "none">.
+Validate with `python3 <abs-path-to>/scripts/lint_calibration.py <abs-repo-path>/CALIBRATION.md` before committing.
+Silent to the user. Final output exactly one line: NOOP | EDIT <ids> | ERROR <reason>.
+```
+
+## 5. Generic / Custom Harness
 
 Do **not** deploy on a harness until you verify that scheduled runs can read
 repo-scoped transcripts from recent sessions. If verified, export or point
