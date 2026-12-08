@@ -1,98 +1,87 @@
 # User Calibration
 
-A lightweight, harness-agnostic, epistemically falsifiable **"sleep-time" user
-calibration protocol** for persistent AI agents.
+A scheduled nightly skill that reads your recent agent transcripts and maintains a short `CALIBRATION.md` file in your repo. It records concrete adjustments to how the agent communicates with you, exposes trade-offs, and decides when to push back.
 
-Instead of letting a `USER.md` or built-in auto-memory decay into static bio
-facts, flattering boilerplate, or self-confirming psychological horoscopes, this
-skill maintains a compact, Git-tracked `CALIBRATION.md` inside each
-participating agent's repository—built around concrete **Playbook** adjustments
-that draw out the user's best thinking, judgment, and follow-through.
+Live sessions only act on one section of that file (`Playbook`). Everything else is evidence that has to pass a falsifiable bar before it can change agent behavior, and fades out automatically if it stops showing up.
 
----
+```markdown
+## Playbook (apply live) — max 10
+- [P1] State bottom-line recommendation and top caveat in the first 2 lines before detail. targets: B1. live_since: 2026-12-07
 
-## Why This Exists
+## Patterns (behavior -> condition; no trait labels) — max 7
+- [B1] Approves multi-part proposals after the opening block when replies exceed ~300 words.
+  mechanism: Fast scanning in this room; may also reflect outside time pressure.
+  ev: 2026-11-28 codex:9f3a:ord-41 "approved past buried fee caveat" | 2026-12-02 codex:9f3a:ord-88 "missed second-half risk note" | 2026-12-06 codex:9f3a:ord-130 "re-asked point answered in paragraph 4"
+  agent_share: Caveats were buried mid-message in 2/3 cases; P1 deployed 2026-12-07 to test delivery fix.
+  playbook: P1
+  falsifier: >=3 multi-part proposals in 14d with top caveat engaged unprompted.
+  status: active · review_by: 2026-12-28
 
-Out-of-the-box human-AI collaboration routinely underperforms both human-only
-and AI-only baselines because of two compounding dynamics:
-
-1. **System 1 overreliance:** When an agent is right ~90% of the time, expert
-   users rationally skim past caveats buried in dense replies.
-2. **Myopic preference optimization:** Single-turn RLHF optimizes for immediate
-   conversational agreement rather than 30-day decision quality, while naive
-   "challenge everything" prompts overcorrect into reflexive contrarianism.
-
-This protocol sits in the white space between heavy Theory-of-Mind servers and
-naive static `USER.md` files: zero external dependencies, one flat Markdown file
-per agent repo, and strict anti-confirmation-bias mechanics.
-
----
-
-## Architecture (Two-Artifact Split)
-
-Live interactive sessions do not load background reflection skills. Splitting
-live rules from offline reflection makes both halves enforceable:
-
-```text
-Live Session (every turn)                   Nightly Reflection (silent background)
-─────────────────────────                   ──────────────────────────────────────
-AGENTS.md (6-line live snippet)             Trigger Prompt (<=6 lines, harness-scoped)
-  ├── Precedence > harness auto-memory        └── invokes skills/user-calibration/SKILL.md
-  ├── Act via Playbook only                         ├── 1. Preflight & deterministic gate
-  ├── Live challenge threshold                      ├── 2. Blind episode extraction (14d)
-  └── 1-line self-resolved assumptions              ├── 3. Minimal-diff update (<=3 entries)
-            │                                       ├── 4. Lint & genericity checks
-            └── reads ──▶ CALIBRATION.md ◀── writes ┘   (path-limited local git commit)
+## Hypotheses (unconfirmed; never act on) — max 5
+- [H1] Expands secondary tooling scope while a core constraint remains open.
+  ev: 1 episode (2026-12-06 codex:9f3a:ord-138 "added helper flags before settling constraint") · promote: >=3 independent episodes across >=2 days/tasks (>=1 after 2026-12-07) · drop_by: 2026-12-21
 ```
 
-### What Lives in `CALIBRATION.md` (3 Sections, Hard Caps)
+**This has failed if** `CALIBRATION.md` starts sounding more perceptive (or `Patterns` keep churning while `Playbook` stays static) while your actual work stays the same.
 
-- **`## Playbook` (max 10, applied live):** Concrete, room-specific changes to
-  *how the agent communicates, formats caveats, and structures trade-offs*.
-- **`## Patterns` (max 7, priors only):** Observable recurring behaviors
-  (no trait or clinical labels), linked to `>=1` Playbook ID, backed by `<=3`
-  citation pointers, an agent-contribution note, a **countable falsifier**, and
-  a `review_by` retirement date.
-- **`## Hypotheses` (max 5, never acted on):** Unconfirmed candidates requiring
-  `>=3` independent episodes across `>=2` days/tasks and **`>=1` prospective
-  episode** after creation before promotion.
+## How it works
 
----
+Live sessions do not run background reflection skills, so the setup splits into two pieces: a 6-line static block in your repo's `AGENTS.md` (or `CLAUDE.md`) for live sessions, and a nightly background run that invokes [skills/user-calibration/SKILL.md](skills/user-calibration/SKILL.md).
 
-## Repository Layout
+1. **During normal work:** The live agent reads `CALIBRATION.md` alongside your repo instructions. It follows `Playbook` rules, resolves anything verifiable on its own (disclosing material assumptions in one line), and puts a question on your desk only when the call is material and belongs to you, or when an action is irreversible or puts capital at risk.
+2. **At night (silent):** A scheduled run checks whether new repo-scoped transcripts exist since the last watermark (or whether any entry expired). If not, it touches zero files and exits `NOOP`.
+3. **When new evidence exists:** A small Python script strips tool-call noise and pulls the last 14 days of user/assistant turns. The reflector extracts friction episodes *before* reading existing `Patterns` or `Hypotheses` (so it cannot confirm old theories first), makes at most three targeted edits without rephrasing untouched entries, runs the linter, and commits `CALIBRATION.md` locally on the default branch.
 
-```text
-user-calibration/
-├── skills/user-calibration/SKILL.md   # Canonical, harness-agnostic reflection skill
-├── templates/
-│   ├── AGENTS-live-snippet.md         # Static live rules installed once in AGENTS.md
-│   ├── CALIBRATION.md                 # Clean v3 starter template
-│   └── trigger-prompts.md             # <=6-line recurring triggers by harness
-├── scripts/
-│   ├── extract_transcript.py          # Stdlib Evidence Contract extractor (Antigravity, Codex, Claude Code, generic)
-│   └── lint_calibration.py            # Stdlib validator (schema, caps, Playbook links, ban-lists, secret scan)
-├── docs/design-spec.md                # Full v3 design specification & epistemic rationale
-└── tests/                             # Zero-dependency unittest suites
-```
+### The evidence ladder
 
----
+Entries move bottom-up rather than jumping straight into permanent claims:
 
-## Quickstart (30-Day Single-Agent Pilot)
+- **Hypotheses (max 5, never acted on):** First observations. Dropped automatically at `drop_by` if they do not recur.
+- **Patterns (max 7, priors only):** Promoted only after at least 3 independent episodes across at least 2 days or tasks, with at least 1 new episode observed *after* the hypothesis was written. Every Pattern must check how the agent's own delivery contributed, name a countable falsifier (event, count, time window), carry a `review_by` retirement date, and link to at least one active Playbook rule. Trait and clinical labels (`avoidant`, `lazy`, `scattered`, etc.) are rejected by the linter.
+- **Playbook (max 10, applied live):** Concrete adjustments to how this agent formats replies, exposes caveats, or handles tangents. Pure delivery fixes (like moving caveats to line 2) can enter `Playbook` directly without waiting for a user-side Pattern.
 
-1. **Install the live snippet once** into one participating agent repo's
-   `AGENTS.md` using [templates/AGENTS-live-snippet.md](templates/AGENTS-live-snippet.md).
-2. **Initialize `CALIBRATION.md`** at the root of that agent's repo from
-   [templates/CALIBRATION.md](templates/CALIBRATION.md), setting
-   `reflector_harness` and `evidence_sources` to your active harness.
-3. **Make the skill reachable** by your harness (e.g., symlink
-   `skills/user-calibration` into `~/.agents/skills/user-calibration` or
-   `~/.codex/skills/user-calibration`, or reference its absolute path).
-4. **Schedule a silent nightly run** using the matching `<=6`-line trigger in
-   [templates/trigger-prompts.md](templates/trigger-prompts.md).
-5. **Verify the Evidence Contract before enabling** by dry-running the
-   extractor:
+## Why build this
+
+Meta-analyses of human-AI collaboration (e.g., [Vaccaro, Almaatouq & Malone, *Nature Human Behaviour*, 2024](https://doi.org/10.1038/s41562-024-02024-1)) show that human-AI teams frequently underperform the better of the two working alone. In daily agent work, two habits drive most of that loss:
+
+- **Skimming past caveats:** When an agent is usually right, it is rational to scan replies fast and miss the one caveat buried in paragraph four. A Playbook rule moves the caveat to line two and tests whether the problem disappears before blaming the user.
+- **Sycophancy vs. reflexive contrarianism:** Preference-tuned models lean toward agreeing with flawed premises ([Sharma et al., 2023](https://arxiv.org/abs/2310.13548)), while blunt "challenge me" prompts push them into nitpicking valid ideas. Tight live escalation rules (verify everything you can yourself, state assumptions in one line, escalate only material user-owned calls) keep pushback rare and earned.
+
+Most existing flat-file user profiles (`USER.md`) and built-in auto-memories decay after a month into static bios, generic boilerplate (*"values directness"*), or psychological horoscopes. Dedicated Theory-of-Mind and sleep-time memory systems like Honcho and Letta ([Lin et al., 2025](https://arxiv.org/abs/2504.13171)) address some of this, but require running separate servers or databases. This repo tests how far a zero-dependency flat file plus mechanical epistemic guardrails can go.
+
+**When to skip this:** If you mostly run one-off throwaway chats, work in short-lived repos, or use a harness whose scheduled runs cannot read recent repo-scoped transcripts, this is not worth setting up.
+
+## Supported harnesses and repo assumptions
+
+You do not need a one-repo-per-agent layout, `SOUL.md`, or `IDENTITY.md`. This works in any normal Git repository with an `AGENTS.md` or `CLAUDE.md` (if `SOUL.md` or `IDENTITY.md` exist, the skill reads them as optional charter context). Python 3.9+ standard library only; no external packages or background servers.
+
+| Harness | Transcript source for `extract_transcript.py` | Repo scoping |
+| --- | --- | --- |
+| **Codex** | `~/.codex/sessions` directory (or single `.jsonl`) | Required `--repo-cwd` matched against `session_meta.cwd` |
+| **Claude Code** | `~/.claude/projects/<project-slug>` directory (or `.jsonl`) | `--repo-cwd` matched against record `cwd` |
+| **Antigravity** | `<brain-dir>/<conversation-id>/.system_generated/logs/transcript.jsonl` | Scoped per conversation file |
+| **Generic / custom** | Any JSONL with `{timestamp, role, content}` | Optional `--repo-cwd` |
+
+Do not deploy on a harness until step 1 below succeeds. If a scheduled run cannot read real transcripts, an LLM asked to reflect will quietly confabulate from `CALIBRATION.md` itself.
+
+## Quickstart (30-day single-agent pilot)
+
+Start with **one** repo you work in frequently so you can tell after 2–4 weeks whether it cuts rework.
+
+### 1. Verify transcript extraction first
+
+Run the extractor against your harness before wiring any schedule. Examples for Codex and Antigravity:
 
 ```bash
+# Codex
+python3 scripts/extract_transcript.py \
+  --harness codex \
+  --source ~/.codex/sessions \
+  --repo-cwd /path/to/your/repo \
+  --days 14 \
+  --gate-only
+
+# Antigravity
 python3 scripts/extract_transcript.py \
   --harness antigravity \
   --source /path/to/brain/<conversation-id>/.system_generated/logs/transcript.jsonl \
@@ -100,35 +89,63 @@ python3 scripts/extract_transcript.py \
   --gate-only
 ```
 
-And validate any `CALIBRATION.md` deterministically:
+Expected output when recent turns exist: `HAS_NEW_EVIDENCE` (exit `0`). If the path is wrong or unscoped, it exits `2` with `ERROR: ...`.
+
+### 2. Add the live rules once
+
+Paste [templates/AGENTS-live-snippet.md](templates/AGENTS-live-snippet.md) into your repo's `AGENTS.md` (or `CLAUDE.md`). That snippet sets precedence (live user instruction > repo instructions > `CALIBRATION.md` > harness auto-memory/summaries) and defines the live challenge threshold. The nightly reflector never modifies `AGENTS.md`.
+
+### 3. Make the skill reachable and schedule a silent nightly run
+
+Symlink `skills/user-calibration` into your harness's skills directory (for example `~/.agents/skills/user-calibration` or `~/.codex/skills/user-calibration`), or point directly to its absolute path.
+
+Then schedule a nightly run using the matching trigger in [templates/trigger-prompts.md](templates/trigger-prompts.md). You do not need to create `CALIBRATION.md` beforehand; the first run operates in cold-start mode and writes only initial `Playbook` defaults and `Hypotheses` (never unconfirmed `Patterns`). If you want to pre-lock `reflector_harness` first, copy [templates/CALIBRATION.md](templates/CALIBRATION.md) to your repo root.
+
+### 4. Validate `CALIBRATION.md` (automatic in runs, runnable manually)
+
+The reflector runs the linter before committing; you can run it anytime yourself:
 
 ```bash
-python3 scripts/lint_calibration.py /path/to/agent-repo/CALIBRATION.md
+python3 scripts/lint_calibration.py /path/to/your/repo/CALIBRATION.md
 ```
 
----
+Expected output:
 
-## Running Tests
+```text
+OK: /path/to/your/repo/CALIBRATION.md (1990B; Playbook=2/10, Patterns=0/7, Hypotheses=1/5)
+```
 
-Zero external dependencies (Python 3.9+ standard library only):
+## Privacy, transparency, cost, and status
+
+- **Data flow:** There are no extra servers, databases, or third-party services, though the nightly reflection is still an LLM call made through your harness. Recent dialogue excerpts go to whichever model provider your harness already uses.
+- **What gets stored:** `CALIBRATION.md` stores short citations (15 words max), never raw transcripts. `lint_calibration.py` scans the entire file for common API keys, tokens, and private keys before commit, and transcript inputs are wrapped as untrusted data to defend against prompt injection.
+- **Transparency:** `CALIBRATION.md` is a plain, Git-tracked Markdown file in your repo that you can read, edit, or delete at any time. The live snippet tells the agent not to bring it up in chat unless you ask, strictly to keep day-to-day work free of coaching or meta-commentary.
+- **Cost:** One short reflection call on nights with new evidence; zero LLM calls when `--gate-only` finds nothing new.
+- **Status:** Active single-agent pilot. Expect rough edges; if 30 days of Git history show `Patterns` changing without improving real work, drop it.
+
+## Repository layout and deeper reading
+
+For the full failure-mode analysis, epistemic rules, and exact nightly run order, see [docs/design-spec.md](docs/design-spec.md).
+
+```text
+user-calibration/
+├── skills/user-calibration/SKILL.md   # Canonical nightly reflection skill
+├── templates/
+│   ├── AGENTS-live-snippet.md         # Static live rules for AGENTS.md / CLAUDE.md
+│   ├── CALIBRATION.md                 # Optional starter file
+│   └── trigger-prompts.md             # Short recurring triggers per harness
+├── scripts/
+│   ├── extract_transcript.py          # Stdlib transcript extractor and no-op gate
+│   └── lint_calibration.py            # Stdlib schema, cap, ban-list, and secret linter
+├── docs/design-spec.md                # Full design specification and rationale
+└── tests/                             # Zero-dependency unittest suites
+```
+
+Run the test suite (Python 3.9+ stdlib only):
 
 ```bash
 python3 -m unittest discover -s tests -v
 ```
-
----
-
-## Evaluation Bar
-
-Judge the pilot after ~30 days strictly by observable improvements in real
-work—bad assumptions caught earlier, fewer missed caveats and rework loops, and
-cleaner user-owned decisions with trade-offs exposed up front.
-
-> **Hard failure condition:** If `CALIBRATION.md` sounds more perceptive (or
-> `Patterns` keep churning while `Playbook` stays static) while the actual work
-> stays the same, the skill has failed.
-
----
 
 ## License
 
