@@ -34,10 +34,10 @@ Live sessions do not run background reflection skills, so the setup splits into 
 
 ### The evidence ladder
 
-Entries move bottom-up rather than jumping straight into permanent claims:
+Every entry moves up three tiers:
 
 - **Hypotheses (max 5, never acted on):** First observations. Dropped automatically at `drop_by` if they do not recur.
-- **Patterns (max 7, priors only):** Promoted only after at least 3 independent episodes across at least 2 days or tasks, with at least 1 new episode observed *after* the hypothesis was written. Every Pattern must check how the agent's own delivery contributed, name a countable falsifier (event, count, time window), carry a `review_by` retirement date, and link to at least one active Playbook rule. Trait and clinical labels (`avoidant`, `lazy`, `scattered`, etc.) are rejected by the linter.
+- **Patterns (max 7, priors only):** Promoted after 3+ independent episodes across 2+ days or tasks, including at least 1 new episode observed *after* the hypothesis was written. Every Pattern checks how the agent's own delivery contributed, names a countable falsifier (event, count, window), sets a `review_by` retirement date, and links to an active Playbook rule. The linter rejects trait and clinical labels (`avoidant`, `lazy`, `scattered`, etc.).
 - **Playbook (max 10, applied live):** Concrete adjustments to how this agent formats replies, exposes caveats, or handles tangents. Pure delivery fixes (like moving caveats to line 2) can enter `Playbook` directly without waiting for a user-side Pattern.
 
 ## Why build this
@@ -53,7 +53,7 @@ Most existing flat-file user profiles (`USER.md`) and built-in auto-memories dec
 
 ## Supported harnesses and repo assumptions
 
-You do not need a one-repo-per-agent layout, `SOUL.md`, or `IDENTITY.md`. This works in any normal Git repository with an `AGENTS.md` or `CLAUDE.md` (if `SOUL.md` or `IDENTITY.md` exist, the skill reads them as optional charter context). Python 3.9+ standard library only; no external packages or background servers.
+Works in any standard Git repository with an `AGENTS.md` or `CLAUDE.md`—no one-repo-per-agent layout, `SOUL.md`, or `IDENTITY.md` required (if `SOUL.md` or `IDENTITY.md` exist, the skill reads them as optional charter context). Runs on Python 3.9+ standard library only, with zero external packages or background servers.
 
 | Harness | Transcript source | Repo scoping |
 | --- | --- | --- |
@@ -90,7 +90,7 @@ python3 scripts/extract_transcript.py \
   --gate-only
 ```
 
-Expected output when recent turns exist: `HAS_NEW_EVIDENCE` (exit `0`). If the path is wrong or unscoped, it exits `2` with `ERROR: ...`. On **Grok Bots** (which do not store local JSONL files on disk), run one manual test of the native routine first to confirm it can read the last 14 days of the bot's primary conversation rather than an empty routine thread.
+Expected output when recent turns exist: `HAS_NEW_EVIDENCE` (exit `0`). If the path is wrong or unscoped, it exits `2` with `ERROR: ...`. On **Grok Bots** (which do not store local JSONL files on disk), run one manual test of the native routine first to confirm it actually has read access to the last 14 days of the bot's primary conversation (some routine runtimes spawn an empty thread with no history).
 
 ### 2. Add the live rules once
 
@@ -119,10 +119,10 @@ OK: /path/to/your/repo/CALIBRATION.md (1990B; Playbook=2/10, Patterns=0/7, Hypot
 ## Privacy, transparency, cost, and status
 
 - **Data flow:** There are no extra servers, databases, or third-party services, though the nightly reflection is still an LLM call made through your harness. Recent dialogue excerpts go to whichever model provider your harness already uses.
-- **What gets stored:** `CALIBRATION.md` stores short citations (15 words max), never raw transcripts. `lint_calibration.py` scans the entire file for common API keys, tokens, and private keys before commit, and transcript inputs are wrapped as untrusted data to defend against prompt injection.
-- **Transparency:** `CALIBRATION.md` is a plain, Git-tracked Markdown file in your repo that you can read, edit, or delete at any time. The live snippet tells the agent not to bring it up in chat unless you ask, strictly to keep day-to-day work free of coaching or meta-commentary.
+- **What gets stored:** `CALIBRATION.md` keeps only short citations (15 words max) and omits raw transcript blocks. `lint_calibration.py` scans the entire file for common API keys, tokens, and private keys before commit, and transcript inputs are wrapped as untrusted data to defend against prompt injection.
+- **Transparency:** `CALIBRATION.md` is a plain, Git-tracked Markdown file in your repo that you can read, edit, or delete at any time. The live snippet tells the agent to stay quiet about it in chat unless you ask, keeping day-to-day work free of coaching or meta-commentary.
 - **Cost:** One short reflection call on nights with new evidence; zero LLM calls when `--gate-only` finds nothing new.
-- **Status:** Active single-agent pilot. Expect rough edges; if 30 days of Git history show `Patterns` changing without improving real work, drop it.
+- **Status:** Active daily use on Antigravity and Claude Code; still early. Expect rough edges, and if 30 days of Git history show `Patterns` changing while your actual work stays the same, drop it.
 
 ## Repository layout and deeper reading
 
