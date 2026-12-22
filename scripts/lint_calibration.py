@@ -174,6 +174,93 @@ def _parse_entries(lines: list[str]) -> list[tuple[str, list[str]]]:
     return entries
 
 
+def _norm_ws(value: str) -> str:
+    return re.sub(r"\s+", " ", value).strip()
+
+
+def parse_calibration_structure(text: str) -> dict[str, Any]:
+    """Parse a CALIBRATION.md snapshot into structured entries keyed by stable ID."""
+    fm, body, _ = _parse_frontmatter(text)
+    sections, _ = _split_sections(body)
+
+    playbook: dict[str, dict[str, Any]] = {}
+    for head, subs in _parse_entries(sections.get("Playbook", [])):
+        m = re.match(r"^- \[(P\d+)\]\s+(.+)$", head)
+        if not m:
+            continue
+        eid, rest = m.group(1), m.group(2)
+        combined = _norm_ws(" ".join([rest, *subs]))
+        ls_m = re.search(r"\blive_since:\s*(\d{4}-\d{2}-\d{2})\b", combined)
+        live_since = ls_m.group(1) if (ls_m and _valid_date(ls_m.group(1))) else None
+        targets = sorted(set(re.findall(r"\bB\d+\b", combined)))
+        playbook[eid] = {
+            "id": eid,
+            "raw": combined,
+            "live_since": live_since,
+            "targets": targets,
+        }
+
+    patterns: dict[str, dict[str, Any]] = {}
+    for head, subs in _parse_entries(sections.get("Patterns", [])):
+        m = re.match(r"^- \[(B\d+)\]\s+(.+)$", head)
+        if not m:
+            continue
+        eid, rest = m.group(1), m.group(2)
+        field_map: dict[str, str] = {}
+        for sub in subs:
+            fm_match = re.match(r"^([a-z_]+):\s*(.+)$", sub)
+            if fm_match:
+                field_map[fm_match.group(1)] = _norm_ws(fm_match.group(2))
+        combined = "\n".join([_norm_ws(rest), *(_norm_ws(s) for s in subs)])
+        st_raw = field_map.get("status", "")
+        st_m = re.match(r"^([a-z]+)", st_raw)
+        status = st_m.group(1) if st_m else ""
+        rb_m = re.search(r"\breview_by:\s*(\d{4}-\d{2}-\d{2})\b", combined)
+        review_by = rb_m.group(1) if (rb_m and _valid_date(rb_m.group(1))) else None
+        playbook_refs = sorted(set(re.findall(r"\bP\d+\b", field_map.get("playbook", ""))))
+        prose_parts = [
+            _norm_ws(rest),
+            field_map.get("mechanism", ""),
+            field_map.get("agent_share", ""),
+            field_map.get("falsifier", ""),
+        ]
+        patterns[eid] = {
+            "id": eid,
+            "raw": combined,
+            "ev": field_map.get("ev", ""),
+            "status": status,
+            "playbook_refs": playbook_refs,
+            "review_by": review_by,
+            "prose_signature": " | ".join(prose_parts),
+        }
+
+    hypotheses: dict[str, dict[str, Any]] = {}
+    for head, subs in _parse_entries(sections.get("Hypotheses", [])):
+        m = re.match(r"^- \[(H\d+)\]\s+(.+)$", head)
+        if not m:
+            continue
+        eid, rest = m.group(1), m.group(2)
+        combined = "\n".join([_norm_ws(rest), *(_norm_ws(s) for s in subs)])
+        ev_m = re.search(r"\bev:\s*(.+?)(?:\s*·\s*(?:promote|drop_by):|$)", combined)
+        ev_val = _norm_ws(ev_m.group(1)) if ev_m else ""
+        db_m = re.search(r"\bdrop_by:\s*(\d{4}-\d{2}-\d{2})\b", combined)
+        drop_by = db_m.group(1) if (db_m and _valid_date(db_m.group(1))) else None
+        hypotheses[eid] = {
+            "id": eid,
+            "raw": combined,
+            "ev": ev_val,
+            "drop_by": drop_by,
+            "prose_signature": _norm_ws(rest),
+        }
+
+    return {
+        "frontmatter": fm or {},
+        "playbook": playbook,
+        "patterns": patterns,
+        "hypotheses": hypotheses,
+    }
+
+
 def lint_calibration_text(
     text: str,
     *,

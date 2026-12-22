@@ -123,3 +123,26 @@ day-to-day work**:
 **Hard failure condition:** If `CALIBRATION.md` sounds more perceptive (or
 `Patterns` keep churning while `Playbook` remains static) while the actual work
 stays the same, the skill has failed.
+
+### Deterministic Evaluation Harness (`scripts/score_calibration.py`)
+
+To audit that criterion objectively without LLM judgment calls,
+`scripts/score_calibration.py` runs strictly read-only over two independent
+streams (plain-text or `--json`, zero composite score):
+
+- **Stream A (Git lifecycle & lint audit):** Parses full `CALIBRATION.md`
+  snapshots across `git log` using `lint_calibration.py`'s parser to measure
+  commit cadence, `Playbook` additions/retirements, `Pattern` resolutions vs.
+  lingering entries, minimal-diff paraphrase churn, current lint health, and a
+  history-floored kill-criterion check (`>=4` commits spanning `>=14` days;
+  reports `TOO_EARLY` before the floor is reached).
+- **Stream B (optional transcript friction proxies):** Uses
+  `extract_transcript.py` to compute per-100-user-turn rates for two separate
+  buckets (`correction_rework` and `frustration_signal`, stripping fenced code
+  blocks, blockquotes, automated reflection turns, and casual positive idioms)
+  across weekly buckets, a pre/post split anchored to the earliest
+  `CALIBRATION.md` commit (overridable via `--split-date`), and an optional
+  non-overlapping `--ablation-window`. Enforces a `--min-turns` sample floor
+  (default `20`, emitting `INSUFFICIENT_DATA` below floor), never prints raw
+  transcript text (`--show-matches` emits `date | ref | bucket:rule` only), and
+  prints an explicit correlational caveat.

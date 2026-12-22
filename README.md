@@ -116,6 +116,49 @@ Expected output:
 OK: /path/to/your/repo/CALIBRATION.md (1990B; Playbook=2/10, Patterns=0/7, Hypotheses=1/5)
 ```
 
+## Measuring effectiveness
+
+After 2–4 weeks, run the read-only evaluator to check whether `CALIBRATION.md` is stabilizing into useful `Playbook` edits and whether transcript friction is actually dropping:
+
+```bash
+python3 scripts/score_calibration.py \
+  --repo /path/to/your/repo \
+  --harness codex \
+  --source ~/.codex/sessions \
+  --days 60
+```
+
+Sanitized sample output:
+
+```text
+User Calibration Evaluation (2026-12-22)
+Repo: /path/to/your/repo
+
+Stream A — CALIBRATION.md History & Lint
+  Lint: PASS (2410B)
+  Git history: 14 commit(s) over 28d (3.5/wk, last substantive edit 4d ago)
+  Playbook: active=3/10 [P1(2026-11-24), P2(2026-12-01), P3(2026-12-09)] · added=4, retired=1, post-init edits=4
+  Patterns: active=2/7 · resolved=1, post-init edits=3 (3 commits), lingering=none, repeat-edited=none
+  Hypotheses: active=1/5 · total seen=5, dropped/promoted=4
+  Minimal-diff paraphrase churn: 0
+  Kill criterion: OK — Playbook activity and Pattern lifecycle within healthy bounds.
+
+Stream B — Transcript Friction Proxies (codex, last 60d)
+  Overall: user_turns=112, assistant_turns=118 | correction_rework=7 (6.2/100) | frustration_signal=2 (1.8/100)
+  Split date: 2026-11-24
+    Pre-calibration:  user_turns=48, assistant_turns=50 | corr=10.4/100 | frust=4.2/100
+    Calibrated post:  user_turns=64, assistant_turns=68 | corr=3.1/100 | frust=0.0/100
+    Post vs Pre delta: corr=-7.3/100 | frust=-4.2/100
+  Weekly breakdown:
+    2026-W47: user=48, asst=50 | corr=5 (10.4/100) | frust=2 (4.2/100)
+    2026-W48: user=34, asst=36 | corr=1 (2.9/100) | frust=0 (0.0/100)
+    2026-W49: user=30, asst=32 | corr=1 (3.3/100) | frust=0 (0.0/100)
+
+Caveat: transcript friction rates are correlational proxies; they cannot separate calibration effects from user adaptation or shifting task mix without an ablation/off-week.
+```
+
+Useful flags: `--json` for machine-readable output, `--ablation-window YYYY-MM-DD..YYYY-MM-DD` to isolate an uncalibrated off-week, `--split-date YYYY-MM-DD` to pin the activation date, `--list-rules` and `--rules-file` to inspect or customize regex rules, `--show-matches` to audit `date | ref | bucket:rule` without printing message text, and `--strict` to exit `1` on lint failures or a kill-criterion warning. Stream B is optional; running with `--repo` alone audits Git history and lint status.
+
 ## Privacy, transparency, cost, and status
 
 - **Data flow:** There are no extra servers, databases, or third-party services, though the nightly reflection is still an LLM call made through your harness. Recent dialogue excerpts go to whichever model provider your harness already uses.
@@ -137,7 +180,8 @@ user-calibration/
 │   └── trigger-prompts.md             # Short recurring triggers per harness
 ├── scripts/
 │   ├── extract_transcript.py          # Stdlib transcript extractor and no-op gate
-│   └── lint_calibration.py            # Stdlib schema, cap, ban-list, and secret linter
+│   ├── lint_calibration.py            # Stdlib schema, cap, ban-list, and secret linter
+│   └── score_calibration.py           # Read-only Git lifecycle and transcript friction evaluator
 ├── docs/design-spec.md                # Full design specification and rationale
 └── tests/                             # Zero-dependency unittest suites
 ```

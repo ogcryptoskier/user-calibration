@@ -347,6 +347,53 @@ def extract_generic(
     return turns, parsed_records
 
 
+def load_window_turns(
+    *,
+    harness: str,
+    source: str | pathlib.Path,
+    repo_cwd: str | None = None,
+    days: int = 14,
+    now: dt.datetime | None = None,
+    max_chars: int = 1200,
+) -> tuple[list[Turn], dt.datetime, dt.datetime]:
+    """Validate evidence source and return sorted turns within [now - days, now]."""
+    src_path = pathlib.Path(os.path.expanduser(str(source)))
+    if not src_path.exists():
+        raise FileNotFoundError(f"evidence source not found: {src_path}")
+
+    if harness == "codex" and src_path.is_dir() and not repo_cwd:
+        raise ValueError("--repo-cwd is required when scanning a Codex sessions directory.")
+
+    now_dt = now if now is not None else dt.datetime.now(dt.timezone.utc)
+    if now_dt.tzinfo is None:
+        now_dt = now_dt.replace(tzinfo=dt.timezone.utc)
+    lookback_start = now_dt - dt.timedelta(days=days)
+
+    files = _read_jsonl_files(src_path)
+    if not files:
+        raise FileNotFoundError(f"no .jsonl transcript files found under {src_path}")
+
+    if harness == "antigravity":
+        all_turns, parsed_records = extract_antigravity(files, max_chars)
+    elif harness == "codex":
+        all_turns, parsed_records = extract_codex(files, repo_cwd, max_chars)
+    elif harness == "claude-code":
+        all_turns, parsed_records = extract_claude_code(files, repo_cwd, max_chars)
+    elif harness == "generic":
+        all_turns, parsed_records = extract_generic(files, harness, repo_cwd, max_chars)
+    else:
+        raise ValueError(f"unsupported harness: {harness}")
+
+    if parsed_records == 0:
+        raise ValueError(f"evidence source contained zero parseable JSON records: {src_path}")
+
+    window_turns = sorted(
+        (t for t in all_turns if lookback_start <= t.timestamp <= now_dt),
+        key=lambda t: (t.timestamp, t.ref),
+    )
+    return window_turns, lookback_start, now_dt
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(
         description="Extract scoped dialogue turns from harness transcripts for user-calibration."
@@ -369,13 +416,6 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(argv)
 
     source = pathlib.Path(os.path.expanduser(args.source))
-    if not source.exists():
-        print(f"ERROR: evidence source not found: {source}", file=sys.stderr)
-        return 2
-
-    if args.harness == "codex" and source.is_dir() and not args.repo_cwd:
-        print("ERROR: --repo-cwd is required when scanning a Codex sessions directory.", file=sys.stderr)
-        return 2
 
     try:
         since_dt = parse_watermark(args.since)
@@ -391,35 +431,18 @@ def main(argv: list[str] | None = None) -> int:
     else:
         now_dt = dt.datetime.now(dt.timezone.utc)
 
-    lookback_start = now_dt - dt.timedelta(days=args.days)
-
     try:
-        files = _read_jsonl_files(source)
-    except OSError as exc:
-        print(f"ERROR: unable to read evidence source: {exc}", file=sys.stderr)
+        window_turns, lookback_start, now_dt = load_window_turns(
+            harness=args.harness,
+            source=source,
+            repo_cwd=args.repo_cwd,
+            days=args.days,
+            now=now_dt,
+            max_chars=args.max_chars,
+        )
+    except (FileNotFoundError, ValueError, OSError) as exc:
+        print(f"ERROR: {exc}", file=sys.stderr)
         return 2
-
-    if not files:
-        print(f"ERROR: no .jsonl transcript files found under {source}", file=sys.stderr)
-        return 2
-
-    if args.harness == "antigravity":
-        all_turns, parsed_records = extract_antigravity(files, args.max_chars)
-    elif args.harness == "codex":
-        all_turns, parsed_records = extract_codex(files, args.repo_cwd, args.max_chars)
-    elif args.harness == "claude-code":
-        all_turns, parsed_records = extract_claude_code(files, args.repo_cwd, args.max_chars)
-    else:
-        all_turns, parsed_records = extract_generic(files, args.harness, args.repo_cwd, args.max_chars)
-
-    if parsed_records == 0:
-        print(f"ERROR: evidence source contained zero parseable JSON records: {source}", file=sys.stderr)
-        return 2
-
-    window_turns = sorted(
-        (t for t in all_turns if lookback_start <= t.timestamp <= now_dt),
-        key=lambda t: (t.timestamp, t.ref),
-    )
 
     new_turns = [t for t in window_turns if since_dt is None or t.timestamp > since_dt]
     has_new = len(new_turns) > 0
