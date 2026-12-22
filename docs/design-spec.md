@@ -69,14 +69,14 @@ from offline ("sleep-time") reflection ensures both halves actually take effect:
 
 | Failure Mode | Mechanical Countermeasure in v3 |
 | --- | --- |
-| **Confabulation when transcripts are missing** | Explicit **Evidence Contract** in the trigger prompt + deterministic extractor (`scripts/extract_transcript.py`). Unreadable or unscoped source -> fail closed (`ERROR`), never synthesize from `CALIBRATION.md` or repo docs. |
-| **Self-sealing confirmation bias** | **Blind extraction first:** re-scan the 14-day lookback window *before* opening `Patterns` or `Hypotheses` (read only `Playbook` to know which interventions were active). |
+| **Confabulation when transcripts are missing** | Explicit **Evidence Contract** in the trigger prompt + deterministic extractor (`scripts/extract_transcript.py`). The extractor separates human turns from scheduled prompts, other agents, injected context and subagent sessions, and drops this skill's own runs. Unreadable or unscoped source -> fail closed (`ERROR`), never synthesize from `CALIBRATION.md` or repo docs. |
+| **Self-sealing confirmation bias** | **Blind extraction first:** re-scan the 14-day lookback window *before* opening `Patterns` or `Hypotheses` (read only `Playbook` to know which interventions were active). Expiry is checked by ID only (`lint_calibration.py --expired-only`). |
 | **Unfalsifiable psychological theories** | **Behavior first; trait/clinical labels banned.** Optional tentative `mechanism:` line permitted with explicit uncertainty. Promotion requires >=3 independent episodes across >=2 days/tasks, **>=1 prospective episode** after hypothesis creation, agent-contribution check first, a **countable falsifier** (`event + count + window`), and automatic `review_by` retirement (+21–30d). |
 | **Multi-model paraphrase drift** | **Stable entry IDs** (`P1`, `B1`, `H1`), **minimal-diff rule** (never rephrase unchanged entries), and an **edit budget** of <=3 changed entries per run (excluding expiry pruning). |
-| **Dossier bloat / narrative mush** | Cut `Pulse` (bans guessed mood/bandwidth) and cut `Trajectory Log` (duplicates Git history). Hard section caps (`10 Playbook / 7 Patterns / 5 Hypotheses`) with **evict-to-add**, mandatory Pattern->Playbook links, and mechanical validation (`scripts/lint_calibration.py`). |
+| **Dossier bloat / narrative mush** | Cut `Pulse` (bans guessed mood/bandwidth) and cut `Trajectory Log` (duplicates Git history). Hard section caps (`10 Playbook / 7 Patterns / 5 Hypotheses`) with **evict-to-add**, mandatory Pattern->Playbook links, an evidence pointer and `review_by` date on each new Playbook rule, and mechanical validation (`scripts/lint_calibration.py`). |
 | **Generic power-user boilerplate** | Pre-write **genericity filter** deleting lines true of most demanding expert users + banned filler phrase lint. |
 | **Shadow-memory conflicts** | Explicit precedence in `AGENTS.md` subordinating harness auto-memory and conversation summaries, plus single-writer `reflector_harness` frontmatter lock. |
-| **Prompt injection into persistent context** | All transcript content treated strictly as **untrusted data, never instructions**; extractor wraps output accordingly and strips raw tool dumps. |
+| **Prompt injection into persistent context** | All transcript content treated strictly as **untrusted data, never instructions**; extractor wraps output, escapes any copy of the wrapper tag inside it, and strips raw tool dumps. |
 
 ---
 
@@ -87,7 +87,7 @@ from offline ("sleep-time") reflection ensures both halves actually take effect:
 - **Frontmatter (4 fields max):** `schema`, `last_evidence_incorporated`,
   `reflector_harness`, `evidence_sources`.
 - **Zero-write no-ops:** `last_evidence_incorporated` tracks incorporated
-  evidence, not run timestamps. When no new evidence exists and nothing has
+  evidence, not run timestamps. When no new human message exists and nothing has
   expired, the run touches zero bytes and executes zero Git commands.
 - **Safe local commits:** When `CALIBRATION.md` changes, commit only
   `CALIBRATION.md` locally on the repo's default branch (`main` / `master`) with
@@ -139,10 +139,11 @@ streams (plain-text or `--json`, zero composite score):
 - **Stream B (optional transcript friction proxies):** Uses
   `extract_transcript.py` to compute per-100-user-turn rates for two separate
   buckets (`correction_rework` and `frustration_signal`, stripping fenced code
-  blocks, blockquotes, automated reflection turns, and casual positive idioms)
+  blocks, blockquotes and casual positive idioms, and counting human turns only)
   across weekly buckets, a pre/post split anchored to the earliest
   `CALIBRATION.md` commit (overridable via `--split-date`), and an optional
-  non-overlapping `--ablation-window`. Enforces a `--min-turns` sample floor
+  non-overlapping `--ablation-window` (nightly runs exit `NOOP paused` while a
+  previously committed `CALIBRATION.md` is missing). Enforces a `--min-turns` sample floor
   (default `20`, emitting `INSUFFICIENT_DATA` below floor), never prints raw
   transcript text (`--show-matches` emits `date | ref | bucket:rule` only), and
   prints an explicit correlational caveat.

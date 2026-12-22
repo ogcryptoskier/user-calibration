@@ -60,7 +60,7 @@ Set up `user-calibration` (from https://github.com/ogcryptoskier/user-calibratio
 
 ## Measuring Effectiveness Prompt
 
-After 2–4 weeks, paste this into the agent inside the calibrated repo (works across Codex, Claude Code, and Antigravity):
+After 2–4 weeks, paste this into the agent inside the calibrated repo (works across Codex, Claude Code, and Antigravity; Grok Bots have no local logs, so only the Git history half runs):
 
 ```text
 Run a read-only effectiveness check on `CALIBRATION.md` for this repository using `scripts/score_calibration.py` from `user-calibration`:
@@ -70,4 +70,4 @@ Run a read-only effectiveness check on `CALIBRATION.md` for this repository usin
 3. Do not print raw message text and do not edit any files.
 ```
 
-To compare an uncalibrated off-week (when `CALIBRATION.md` was temporarily hidden), add: *"Also isolate `<start-date>` to `<end-date>` as an uncalibrated off-week and compare it against the calibrated weeks."*
+To run an off-week, move `CALIBRATION.md` out of the repo for a week without committing the removal. Nightly runs then exit `NOOP paused` instead of creating a new file. Move it back afterwards and add: *"Also isolate `<start-date>` to `<end-date>` as an uncalibrated off-week and compare it against the calibrated weeks."*

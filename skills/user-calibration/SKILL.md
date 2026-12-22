@@ -23,7 +23,8 @@ The agent is **not** a life coach, career coach, or executive coach. It stays
 1. **Playbook first:** The only variable this agent controls is its own
    behavior. `CALIBRATION.md` is organized around actionable `Playbook` rules.
    Every `Pattern` must justify at least one active `Playbook` entry; unlinked
-   Patterns are deleted.
+   Patterns are deleted. Because `Playbook` is the only section that changes
+   behavior, each rule carries its own `ev:` pointer and `review_by:` date.
 2. **Friction before psychology:** Weight observable user-to-agent friction
    signals highest—corrections, re-asks, skipped caveats, ignored sections,
    "just do it" impatience, and avoidable rework.
@@ -116,7 +117,15 @@ alone.**
 When Python 3 is available, prefer `scripts/extract_transcript.py` from this
 skill's repository to deterministically gate new evidence, strip tool-call noise,
 enforce the bounded lookback window (default 14 days), and emit exact citation
-refs.
+refs. In its output:
+- `USER` turns are the human. `AUTOMATED` turns are scheduled prompts or other
+  agents: use them only as context for the reply that follows, never as evidence
+  about the user.
+- This skill's own earlier runs, injected context and subagent sessions are
+  already removed.
+- Each header gives the message's full length. A turn marked `cut` lost its
+  middle, so before judging caveat placement or a missed detail, read it whole
+  with `--ref <ref>` (same `--harness`, `--source`, `--repo-cwd` and `--days`).
 
 ## Target File Schema (`CALIBRATION.md`)
 
@@ -135,6 +144,7 @@ Act via Playbook. Patterns = priors, not verdicts. Never act on Hypotheses.
 
 ## Playbook (apply live) — max 10
 - [P1] State bottom-line recommendation and top caveat in the first 2 lines before detail. targets: B1. live_since: 2026-12-07
+  ev: 2026-12-06 antigravity:step-130 "asked question answered in paragraph 4" · review_by: 2027-01-06
 
 ## Patterns (behavior -> condition; no trait labels) — max 7
 - [B1] Approves multi-part proposals after the opening block when messages exceed ~300 words.
@@ -154,19 +164,28 @@ Act via Playbook. Patterns = priors, not verdicts. Never act on Hypotheses.
 
 ### Step 0 — Preflight
 1. Confirm `repo` exists and resolve the target file path (`<repo>/CALIBRATION.md`).
+   If the file is missing but `git log -1 -- CALIBRATION.md` shows it was
+   committed before, it was hidden or removed on purpose (for example, an
+   off-week test): exit with `NOOP paused`. To start over, the user copies in
+   `templates/CALIBRATION.md`.
 2. If `CALIBRATION.md` already exists, read **only** its YAML frontmatter first:
    - Confirm `reflector_harness` matches the active `harness`. If it does not
      match, exit immediately with `NOOP wrong-harness` (strictly one writer per
-     repo).
+     repo). Exception: `unclaimed` with `last_evidence_incorporated: none` is
+     the starter template; continue, and set `reflector_harness` and
+     `evidence_sources` to the active harness when writing.
 3. Verify `evidence_source` is readable and scoped to `repo`. On any failure,
    exit immediately with `ERROR <reason>`.
 
 ### Step 1 — Gate (Strict Zero-Write No-Op)
-1. Check whether any repo-scoped user/assistant evidence exists strictly **after**
-   `last_evidence_incorporated` (using `extract_transcript.py --gate-only` when
-   available).
-2. If `CALIBRATION.md` exists, also check whether any `Pattern` is past its
-   `review_by` date or any `Hypothesis` is past its `drop_by` date.
+1. Check whether any repo-scoped **human** message exists strictly **after**
+   `last_evidence_incorporated` (using `extract_transcript.py --gate-only
+   --since "<last_evidence_incorporated>"` when available). Scheduled prompts,
+   other agents and this skill's own runs do not count.
+2. If `CALIBRATION.md` exists, also check for expired entries with
+   `lint_calibration.py <file> --expired-only`, which prints IDs only. Do not
+   open `Patterns` or `Hypotheses` to check dates; that would break Step 2's
+   blind extraction. Without Python, leave this check until Step 3.
 3. If there is **no new evidence** AND **nothing has expired** → exit with
    `NOOP`. Touch zero bytes and run zero Git commands.
 
@@ -201,6 +220,9 @@ Act via Playbook. Patterns = priors, not verdicts. Never act on Hypotheses.
 1. Map blindly extracted episodes against existing `Playbook`, `Patterns`, and
    `Hypotheses` as support, contradiction, delivery success, or new candidate.
 2. Apply automatic maintenance first:
+   - Review any `Playbook` rule past `review_by`: keep it with a fresh `ev:`
+     pointer and a new date if the window shows it still helps or its problem
+     still occurs; otherwise remove it.
    - Retire/remove any `Pattern` past `review_by` with no fresh qualifying
      episode, or whose countable `falsifier` was satisfied.
    - Drop any `Hypothesis` past `drop_by` that did not reach promotion.
@@ -208,6 +230,9 @@ Act via Playbook. Patterns = priors, not verdicts. Never act on Hypotheses.
 3. Apply substantive updates under strict anti-drift constraints:
    - **Minimal diff:** Edit ONLY entries whose evidence or status actually
      changed. **Never rephrase unchanged entries.**
+   - **Playbook bar:** Every new rule needs an `ev:` pointer to the friction that
+     prompted it and a `review_by` date (default `+30` days). When you edit an
+     older rule that lacks them, add them. Do not edit rules only to add them.
    - **Stable IDs:** Preserve existing IDs (`P1`, `B1`, `H1`). Never recycle a
      retired ID.
    - **Edit budget:** Change at most **3 entries per run** (excluding automatic
@@ -229,14 +254,18 @@ Verify every candidate change passes all checks before writing:
 - **Ban-list check:** Zero trait/character/clinical labels; zero mushy filler
   (`seems to value`, `appreciates`, `is passionate about`, `may benefit from`).
 - **Structural integrity:** Exact 4 frontmatter keys, all Patterns linked to
-  valid Playbook IDs, <=3 concise evidence pointers (<=15 words each), no
-  secrets or raw transcript blocks.
-- When `scripts/lint_calibration.py` is available, run it against the candidate
-  file (`python3 <skill-repo>/scripts/lint_calibration.py <candidate>`) and
-  resolve all errors before finalizing.
+  valid Playbook IDs, exactly 3 evidence pointers per Pattern (<=15 words each),
+  one `- [ID]` line per entry with indented fields, no secrets or raw transcript
+  blocks.
+- Write the candidate to a temporary file outside the repo. When
+  `scripts/lint_calibration.py` is available, run it on that candidate
+  (`python3 <skill-repo>/scripts/lint_calibration.py <candidate>`) and resolve
+  all errors. Never put a file that fails lint in place of `CALIBRATION.md`; if
+  errors remain, leave the old file untouched and exit `ERROR lint`. Warnings do
+  not block.
 
 ### Step 5 — Write & Path-Limited Git Commit
-1. Write the updated `CALIBRATION.md` atomically, advancing
+1. Replace `CALIBRATION.md` with the linted candidate, advancing
    `last_evidence_incorporated` to the newest incorporated turn's timestamp and
    ref (if the run only pruned expired entries with no new evidence, keep
    `last_evidence_incorporated` unchanged).
@@ -256,6 +285,6 @@ Verify every candidate change passes all checks before writing:
 Never send a notification, brief, or chat summary to the user. Emit **exactly
 one** machine-readable diagnostic line to the harness task log:
 
-- `NOOP` (or `NOOP <reason>`, e.g., `NOOP wrong-harness`, `NOOP branch`)
+- `NOOP` (or `NOOP <reason>`, e.g., `NOOP wrong-harness`, `NOOP paused`, `NOOP branch`)
 - `EDIT <comma-separated-IDs>` (e.g., `EDIT P1,B1,H2` or `EDIT prune:H1`)
 - `ERROR <reason>` (e.g., `ERROR unreadable-evidence`, `ERROR lint`, `ERROR hook`)

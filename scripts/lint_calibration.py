@@ -48,8 +48,20 @@ SECRET_PATTERNS = (
     ("API secret token", re.compile(r"\bsk-[A-Za-z0-9_-]{20,}\b")),
     ("GitHub token", re.compile(r"\bgh[pousr]_[A-Za-z0-9]{20,}\b")),
     ("Slack token", re.compile(r"\bxox[baprs]-[A-Za-z0-9-]{10,}\b")),
+    ("Google API key", re.compile(r"\bAIza[0-9A-Za-z_-]{35}")),
+    ("Google OAuth token", re.compile(r"\bya29\.[0-9A-Za-z_-]{20,}")),
+    ("Stripe key", re.compile(r"\b[rs]k_(?:live|test)_[0-9A-Za-z]{16,}\b")),
+    ("xAI key", re.compile(r"\bxai-[0-9A-Za-z]{20,}\b")),
+    ("JSON web token", re.compile(r"\beyJ[0-9A-Za-z_-]{10,}\.eyJ[0-9A-Za-z_-]{10,}\.[0-9A-Za-z_-]{10,}")),
     ("PEM private key", re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----")),
 )
+
+UNCLAIMED_HARNESS = "unclaimed"  # Starter-template value; the first run replaces it.
+MAX_PREAMBLE_LINES = 3
+MAX_EV_WORDS = 15
+MIN_PATTERN_EV = 3
+NESTED_BULLET_RE = re.compile(r"^\s+(?:[-*+]|\d+[.)])\s")
+EV_REF_RE = re.compile(r"\b\d{4}-\d{2}-\d{2}\b|\b[a-z][a-z0-9_-]*:[^\s,;)]+")
 
 DATE_RE = re.compile(r"^\d{4}-\d{2}-\d{2}$")
 HARNESS_RE = re.compile(r"^[a-z0-9][a-z0-9_-]*$")
@@ -172,6 +184,38 @@ def _parse_entries(lines: list[str]) -> list[tuple[str, list[str]]]:
     if current_head is not None:
         entries.append((current_head, current_sub))
     return entries
+
+
+def _check_layout(body: str) -> list[str]:
+    """Reject text the entry parser would skip, so no rule can escape the caps and bans."""
+    errors: list[str] = []
+    section: str | None = None
+    in_entry = False
+    preamble = 0
+    for raw in HTML_COMMENT_RE.sub("", body).splitlines():
+        if not raw.strip():
+            continue
+        if raw.startswith("## "):
+            section, in_entry = raw[3:].strip(), False
+        elif section is None:
+            preamble += 1
+            if re.match(r"\s*(?:[-*+]|\d+[.)])\s", raw):
+                errors.append(f"List item before the first section: {raw.strip()[:60]}")
+        elif raw.startswith("- "):
+            in_entry = True
+        elif not in_entry or not raw[0].isspace():
+            errors.append(f"Line in '{section}' is not a '- [ID]' entry or an indented field: {raw.strip()[:60]}")
+        elif NESTED_BULLET_RE.match(raw):
+            errors.append(f"Nested list item in '{section}'; one rule per '- [ID]' entry: {raw.strip()[:60]}")
+    if preamble > MAX_PREAMBLE_LINES:
+        errors.append(f"{preamble} lines before the first section; max {MAX_PREAMBLE_LINES}.")
+    return errors
+
+
+def _long_pointer(pointer: str) -> int:
+    """Return the word count of an evidence note if over the limit, else 0."""
+    words = len(re.findall(r"\w[\w'-]*", EV_REF_RE.sub(" ", pointer)))
+    return words if words > MAX_EV_WORDS else 0
 
 
 def _norm_ws(value: str) -> str:
@@ -297,6 +341,8 @@ def lint_calibration_text(
         harness = fm.get("reflector_harness", "")
         if not HARNESS_RE.match(harness):
             errors.append(f"Frontmatter 'reflector_harness' must be a lowercase slug, got '{harness}'.")
+        if harness == UNCLAIMED_HARNESS and fm.get("last_evidence_incorporated") != "none":
+            errors.append("Frontmatter 'reflector_harness' is still 'unclaimed'; set it to the active harness.")
 
         ev_sources = _parse_inline_list(fm.get("evidence_sources", ""))
         if ev_sources is None or not ev_sources:
@@ -325,6 +371,8 @@ def lint_calibration_text(
 
     sections, sec_errors = _split_sections(body)
     errors.extend(sec_errors)
+    if fm is not None:
+        errors.extend(_check_layout(body))
 
     for required_sec in SECTION_CAPS:
         if required_sec not in sections:
@@ -342,6 +390,13 @@ def lint_calibration_text(
         for phrase in BANNED_FILLER_PHRASES:
             if phrase in lower:
                 errors.append(f"[{entry_id}] Contains banned generic/filler phrase '{phrase}'.")
+
+    def check_expiry(entry_id: str, kind: str, field: str, value: str) -> None:
+        date = _valid_date(value)
+        if today is not None and date is not None and date < today:
+            msg = f"[{entry_id}] {kind} {field} {value} is past {today.isoformat()}."
+            expired.append(msg)
+            warnings.append(msg)
 
     # 1. Playbook
     pb_entries = _parse_entries(sections.get("Playbook", []))
@@ -364,6 +419,19 @@ def lint_calibration_text(
         ls = re.search(r"\blive_since:\s*(\d{4}-\d{2}-\d{2})\b", combined)
         if not ls or _valid_date(ls.group(1)) is None:
             errors.append(f"[{eid}] Playbook entry missing valid 'live_since: YYYY-MM-DD'.")
+        # Warnings, not errors: files written before these fields existed stay valid.
+        ev_match = re.search(r"\bev:\s*(.+?)(?=\s*(?:·\s*)?\b(?:targets|live_since|review_by):|$)", combined)
+        if not ev_match:
+            warnings.append(f"[{eid}] Playbook entry has no 'ev:' pointer.")
+        else:
+            for pointer in ev_match.group(1).split("|"):
+                if _long_pointer(pointer):
+                    errors.append(f"[{eid}] Evidence note has {_long_pointer(pointer)} words; max {MAX_EV_WORDS}.")
+        rb = re.search(r"\breview_by:\s*(\d{4}-\d{2}-\d{2})\b", combined)
+        if not rb or _valid_date(rb.group(1)) is None:
+            warnings.append(f"[{eid}] Playbook entry has no 'review_by: YYYY-MM-DD'.")
+        else:
+            check_expiry(eid, "Playbook", "review_by", rb.group(1))
 
     # 2. Patterns
     pat_entries = _parse_entries(sections.get("Patterns", []))
@@ -395,8 +463,15 @@ def lint_calibration_text(
 
         if "ev" in field_map:
             ev_items = [p.strip() for p in field_map["ev"].split("|") if p.strip()]
-            if not (1 <= len(ev_items) <= 3):
-                errors.append(f"[{eid}] Pattern 'ev:' must have 1 to 3 '|' separated pointers, got {len(ev_items)}.")
+            if len(ev_items) != MIN_PATTERN_EV:
+                errors.append(
+                    f"[{eid}] Pattern 'ev:' must cite exactly {MIN_PATTERN_EV} '|' separated episodes, got {len(ev_items)}."
+                )
+            elif len(set(ev_items)) < MIN_PATTERN_EV:
+                errors.append(f"[{eid}] Pattern 'ev:' repeats the same episode.")
+            for pointer in ev_items:
+                if _long_pointer(pointer):
+                    errors.append(f"[{eid}] Evidence note has {_long_pointer(pointer)} words; max {MAX_EV_WORDS}.")
 
         if "playbook" in field_map:
             refs = re.findall(r"\bP\d+\b", field_map["playbook"])
@@ -418,12 +493,8 @@ def lint_calibration_text(
         rb_match = re.search(r"\breview_by:\s*(\d{4}-\d{2}-\d{2})\b", combined)
         if not rb_match or _valid_date(rb_match.group(1)) is None:
             errors.append(f"[{eid}] Pattern missing valid 'review_by: YYYY-MM-DD'.")
-        elif today is not None:
-            rb_date = _valid_date(rb_match.group(1))
-            if rb_date is not None and rb_date < today:
-                msg = f"[{eid}] Pattern review_by {rb_match.group(1)} is past {today.isoformat()}."
-                expired.append(msg)
-                warnings.append(msg)
+        else:
+            check_expiry(eid, "Pattern", "review_by", rb_match.group(1))
 
     # 3. Hypotheses
     hyp_entries = _parse_entries(sections.get("Hypotheses", []))
@@ -448,12 +519,11 @@ def lint_calibration_text(
         db_match = re.search(r"\bdrop_by:\s*(\d{4}-\d{2}-\d{2})\b", combined)
         if not db_match or _valid_date(db_match.group(1)) is None:
             errors.append(f"[{eid}] Hypothesis missing valid 'drop_by: YYYY-MM-DD'.")
-        elif today is not None:
-            db_date = _valid_date(db_match.group(1))
-            if db_date is not None and db_date < today:
-                msg = f"[{eid}] Hypothesis drop_by {db_match.group(1)} is past {today.isoformat()}."
-                expired.append(msg)
-                warnings.append(msg)
+        else:
+            check_expiry(eid, "Hypothesis", "drop_by", db_match.group(1))
+        for note in re.findall(r'"([^"]*)"', combined):
+            if _long_pointer(note):
+                errors.append(f"[{eid}] Evidence note has {_long_pointer(note)} words; max {MAX_EV_WORDS}.")
 
     return {
         "ok": len(errors) == 0,
@@ -469,7 +539,12 @@ def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Validate a user-calibration/v3 CALIBRATION.md file.")
     parser.add_argument("path", help="Path to CALIBRATION.md")
     parser.add_argument("--max-bytes", type=int, default=12288, help="Maximum allowed byte size (default: 12288)")
-    parser.add_argument("--today", help="Optional YYYY-MM-DD reference date to flag expired review_by/drop_by entries")
+    parser.add_argument("--today", help="YYYY-MM-DD reference date for expired entries (default: today, local time)")
+    parser.add_argument(
+        "--expired-only",
+        action="store_true",
+        help="Print only the IDs of expired entries (exit 0 if any, 3 if none); shows no entry text",
+    )
     parser.add_argument("--fail-on-expired", action="store_true", help="Treat expired entries as errors")
     parser.add_argument("--json", action="store_true", help="Emit JSON result")
     args = parser.parse_args(argv)
@@ -483,15 +558,20 @@ def main(argv: list[str] | None = None) -> int:
             print(msg, file=sys.stderr)
         return 2
 
-    today_date: dt.date | None = None
+    today_date: dt.date = dt.date.today()
     if args.today:
-        today_date = _valid_date(args.today)
-        if today_date is None:
+        parsed_today = _valid_date(args.today)
+        if parsed_today is None:
             print(f"ERROR: invalid --today date '{args.today}' (expected YYYY-MM-DD)", file=sys.stderr)
             return 2
+        today_date = parsed_today
 
     text = target.read_text(encoding="utf-8")
     result = lint_calibration_text(text, max_bytes=args.max_bytes, today=today_date)
+    if args.expired_only:
+        ids = [m.group(1) for m in (re.match(r"\[(\w+)\]", e) for e in result["expired"]) if m]
+        print(f"EXPIRED {','.join(ids)}" if ids else "NONE_EXPIRED")
+        return 0 if ids else 3
     if args.fail_on_expired and result["expired"]:
         result["errors"].extend(result["expired"])
         result["ok"] = False

@@ -2,6 +2,7 @@ import io
 import json
 import os
 import pathlib
+import re
 import subprocess
 import sys
 import tempfile
@@ -309,7 +310,7 @@ class TestScoreCalibration(unittest.TestCase):
                     "type": "USER_INPUT",
                     "step_index": step,
                     "created_at": "2026-11-21T22:30:00Z",
-                    "content": "Run skill: /path/SKILL.md — check if you missed anything.",
+                    "content": "Run skill: /path/user-calibration/SKILL.md — check if you missed anything.",
                 }
             )
             step += 1
@@ -420,6 +421,28 @@ class TestScoreCalibration(unittest.TestCase):
             self.assertEqual(data["stream_a"]["kill_criterion"]["status"], "TOO_EARLY")
             self.assertEqual(data["stream_b"]["post_vs_pre"]["status"], "INSUFFICIENT_DATA")
             self.assertIsNone(data["stream_b"]["post_vs_pre"]["correction_rework_delta_per_100"])
+
+    def test_default_rules_on_ordinary_phrases(self) -> None:
+        rules = {**sc.DEFAULT_CORRECTION_RULES, **sc.DEFAULT_FRUSTRATION_RULES}
+
+        def hit(text: str) -> bool:
+            cleaned = sc._clean_text_for_matching(text)
+            return any(re.search(p, cleaned, re.IGNORECASE) for p in rules.values())
+
+        for text in (
+            "No, that\u2019s wrong. Fix it.",
+            "You ignored my instruction",
+            "I told you to use tabs",
+            "Nope, revert that",
+            "You didn't read the file",
+        ):
+            self.assertTrue(hit(text), text)
+        for text in (
+            "Sorry, I didn't read that yet",
+            "The login page is down, this is broken in Safari",
+            "Why did you add a retry here? Just curious",
+        ):
+            self.assertFalse(hit(text), text)
 
     def test_list_rules_and_custom_rules_file(self) -> None:
         with tempfile.TemporaryDirectory() as td:

@@ -18,6 +18,7 @@ import pathlib
 import re
 import subprocess
 import sys
+from collections import Counter
 from typing import Any
 
 SCRIPT_DIR = pathlib.Path(__file__).resolve().parent
@@ -38,9 +39,12 @@ KILL_MIN_DAYS = 14
 
 DEFAULT_CORRECTION_RULES: dict[str, str] = {
     "you_missed": r"\byou\s+(?:completely\s+)?missed\b",
-    "already_said": r"\bi\s+already\s+(?:said|told\s+you|mentioned|answered|gave\s+you)\b",
+    "already_said": r"\bi\s+(?:already\s+(?:said|mentioned|answered|gave\s+you)|(?:already\s+)?told\s+you)\b",
+    "you_ignored": r"\byou\s+(?:just\s+|still\s+)?(?:ignored|forgot|skipped|overlooked)\b",
+    "thats_wrong": r"\b(?:that|this)(?:'s|s|\s+is)\s+(?:just\s+|still\s+)?(?:wrong|incorrect|not\s+(?:right|correct))\b|\bthis\s+isn't\s+(?:right|correct)\b",
+    "revert_that": r"\b(?:revert|undo)\s+(?:this|that|it|(?:the|your)\s+last)\b",
     "not_what_asked": r"\b(?:not\s+what\s+i\s+(?:asked|meant|wanted)|that(?:'s|\s+is)\s+not\s+what\s+i)\b",
-    "didnt_read": r"\b(?:you\s+)?didn(?:'t|t)\s+(?:read|check|look\s+at)\b",
+    "didnt_read": r"\byou\s+(?:clearly\s+|still\s+)?didn'?t\s+(?:read|check|look\s+at)\b",
     "redo_start_over": r"\b(?:redo\s+(?:this|that|it)|start\s+over|throw\s+(?:this|that)\s+away)\b",
     "wrong_target": r"\bwrong\s+(?:file|repo|branch|directory|path|assumption)\b",
     "stop_repeating": r"\b(?:stop\s+(?:asking|repeating)|i\s+said\s+not\s+to)\b",
@@ -48,12 +52,12 @@ DEFAULT_CORRECTION_RULES: dict[str, str] = {
 
 DEFAULT_FRUSTRATION_RULES: dict[str, str] = {
     "explicit_wtf": r"\b(?:wtf|what\s+the\s+(?:fuck|hell))\b",
-    "explicit_bs": r"\b(?:this\s+is\s+(?:bullshit|broken|useless|garbage)|(?:total|complete)\s+bullshit)\b",
+    "explicit_bs": r"\b(?:this\s+is\s+(?:bullshit|useless|garbage)|(?:total|complete)\s+bullshit)\b",
     "directed_profanity": (
         r"\b(?:fuck(?:ing)?\s+(?:hell|sake|broken|wrong|useless)|"
         r"goddammit|god\s+dammit|dammit|for\s+fuck(?:'s|\s+s)\s+sake)\b"
     ),
-    "why_did_you": r"\bwhy\s+(?:on\s+earth\s+)?did\s+you\s+(?:ignore|skip|delete|change|break|do\s+that|add)\b",
+    "why_did_you": r"\bwhy\s+(?:on\s+earth\s+)?did\s+you\s+(?:ignore|skip|delete|break|do\s+that)\b",
     "are_you_kidding": r"\bare\s+you\s+(?:kidding|joking)\s+me\b",
 }
 
@@ -67,7 +71,6 @@ DEFAULT_IGNORE_IDIOMS: tuple[str, ...] = (
 
 FENCED_CODE_RE = re.compile(r"```.*?```|~~~.*?~~~", re.DOTALL)
 BLOCKQUOTE_LINE_RE = re.compile(r"(?m)^\s*>.*$")
-AUTOMATED_SKILL_PREFIX_RE = re.compile(r"^\s*Run\s+skill:", re.IGNORECASE)
 
 
 def _parse_now(raw: str | None) -> dt.datetime:
@@ -470,6 +473,7 @@ def audit_stream_a(
 
 
 def _clean_text_for_matching(raw: str) -> str:
+    raw = raw.replace("\u2019", "'")  # Phones and dictation type curly apostrophes.
     text = FENCED_CODE_RE.sub(" ", raw)
     text = BLOCKQUOTE_LINE_RE.sub(" ", text)
     return text
@@ -543,6 +547,7 @@ def audit_stream_b(
     ignore_idioms: list[str],
     show_matches: bool,
 ) -> dict[str, Any]:
+    excluded: Counter[str] = Counter()
     turns, lookback_start, _ = et.load_window_turns(
         harness=harness,
         source=source,
@@ -550,6 +555,7 @@ def audit_stream_b(
         days=days,
         now=now_dt,
         max_chars=0,  # Full turn scan without truncation
+        stats=excluded,
     )
 
     corr_compiled = {rid: re.compile(pat, re.IGNORECASE) for rid, pat in corr_rules.items()}
@@ -563,11 +569,11 @@ def audit_stream_b(
     pre = [0, 0, 0, 0]
     post = [0, 0, 0, 0]
     ablation = [0, 0, 0, 0]
-    skipped_automated = 0
+    skipped_automated = excluded["calibration_runs"]
     matches: list[dict[str, str]] = []
 
     for turn in turns:
-        if turn.role == "user" and AUTOMATED_SKILL_PREFIX_RE.match(turn.text):
+        if turn.origin == "automated":
             skipped_automated += 1
             continue
 
@@ -656,6 +662,7 @@ def audit_stream_b(
         "days": days,
         "lookback_start": lookback_start.date().isoformat(),
         "skipped_automated_turns": skipped_automated,
+        "excluded": dict(sorted(excluded.items())),
         "split_date": split_date.isoformat() if split_date else None,
         "ablation_window": (
             f"{ablation_window[0].isoformat()}..{ablation_window[1].isoformat()}" if ablation_window else None
@@ -763,6 +770,10 @@ def render_plain_text(report: dict[str, Any]) -> str:
             f"  Overall: user_turns={ov['user_turns']}, assistant_turns={ov['assistant_turns']} | "
             f"correction_rework={ov['correction_rework_hits']} ({_fmt_rate(ov['correction_rework_per_100'])}) | "
             f"frustration_signal={ov['frustration_signal_hits']} ({_fmt_rate(ov['frustration_signal_per_100'])})"
+        )
+        lines.append(
+            f"  Not counted as human: {sb['skipped_automated_turns']} automated prompt(s), "
+            f"{sb['excluded'].get('injected_text', 0)} injected message(s)"
         )
         if sb["split_date"]:
             pre = sb["pre_calibration"]
