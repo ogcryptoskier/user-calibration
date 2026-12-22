@@ -1,138 +1,125 @@
 # User Calibration
 
-A scheduled nightly skill that reads your recent agent transcripts and maintains a short `CALIBRATION.md` file in your repo. It records concrete adjustments to how the agent communicates with you, exposes trade-offs, and decides when to push back.
+Most agent setups treat the model as the moving part and the human as a static config file. In reality, the human is every bit as much a variable as the model: sharp some days, tired or skimming past key details others. Static `USER.md` files go stale fast.
 
-Live sessions only act on one section of that file (`Playbook`). Everything else is evidence that has to pass a falsifiable bar before it can change agent behavior, and fades out automatically if it stops showing up.
+`user-calibration` is a silent nightly skill that reads recent repo-scoped agent transcripts and maintains one short, Git-tracked `CALIBRATION.md` file. Live sessions act only on `Playbook` rules (max 10)—concrete tweaks to how the agent flags caveats, frames trade-offs, or pushes back. Everything else has to earn its spot with repeat evidence and drops off automatically when it stops showing up.
 
-```markdown
+Here is an annotated example of the `CALIBRATION.md` file loaded into an agent's context (`//` notes added for readers):
+
+```text
 ## Playbook (apply live) — max 10
-- [P1] State bottom-line recommendation and top caveat in the first 2 lines before detail. targets: B1. live_since: 2026-12-07
+// Live sessions act ONLY on this section
+- [P1] Split any irreversible or external step (DB migration, tag push, file deletion) into its own 1-line confirmation with blast radius, separate from routine code diffs. targets: B1. live_since: 2026-12-07
+// Pure delivery fixes can enter Playbook directly without waiting for a Pattern
+- [P2] When iterating on a short spec or doc across turns, return the full updated text every turn so it can be reviewed in one read. targets: delivery-only. live_since: 2026-12-11
 
 ## Patterns (behavior -> condition; no trait labels) — max 7
-- [B1] Approves multi-part proposals after the opening block when replies exceed ~300 words.
-  mechanism: Fast scanning in this room; may also reflect outside time pressure.
-  ev: 2026-11-28 codex:9f3a:ord-41 "approved past buried fee caveat" | 2026-12-02 codex:9f3a:ord-88 "missed second-half risk note" | 2026-12-06 codex:9f3a:ord-130 "re-asked point answered in paragraph 4"
-  agent_share: Caveats were buried mid-message in 2/3 cases; P1 deployed 2026-12-07 to test delivery fix.
+// Priors only; needs >=3 episodes (>=1 after hypothesis creation) and a linked Playbook rule
+- [B1] Approves bundled multi-step plans with a 1–2 word reply ("ship it", "do it") when routine edits sit above an irreversible step.
+  mechanism: Fast approval scanning late in a session; may also reflect mobile triage.
+  ev: 2026-11-28 codex:9f3a:ord-41 "approved schema drop bundled under lint cleanup" | 2026-12-02 codex:9f3a:ord-88 "greenlit tag push buried in test summary" | 2026-12-06 codex:9f3a:ord-130 "missed config deletion at bottom of 5-item plan"
+  // Agent delivery checked first before blaming the user
+  agent_share: Bundled irreversible steps inside routine summaries in 3/3 cases; P1 deployed 2026-12-07 to isolate them.
   playbook: P1
-  falsifier: >=3 multi-part proposals in 14d with top caveat engaged unprompted.
+  // Countable exit ramp + automatic expiry
+  falsifier: >=3 bundled proposals in 14d where user explicitly splits or questions the high-risk step unprompted.
   status: active · review_by: 2026-12-28
 
 ## Hypotheses (unconfirmed; never act on) — max 5
-- [H1] Expands secondary tooling scope while a core constraint remains open.
-  ev: 1 episode (2026-12-06 codex:9f3a:ord-138 "added helper flags before settling constraint") · promote: >=3 independent episodes across >=2 days/tasks (>=1 after 2026-12-07) · drop_by: 2026-12-21
+// Waiting room; auto-dropped at drop_by if it fails to recur
+- [H1] Expands secondary CLI flags or refactors before locking the core output schema.
+  ev: 1 episode (2026-12-06 codex:9f3a:ord-138 "added 3 export flags before deciding JSON fields") · promote: >=3 independent episodes across >=2 days/tasks (>=1 after 2026-12-07) · drop_by: 2026-12-21
 ```
 
-**This has failed if** `CALIBRATION.md` starts sounding more perceptive (or `Patterns` keep churning while `Playbook` stays static) while your actual work stays the same.
+## Why build this?
+
+Working with the same agent every day exposes a simple mismatch: models improve fast, yet most setups still treat the human on the other side of the keyboard as fixed. How humans work changes over weeks and months, and their focus shifts from Tuesday morning to Friday night. When an agent never adapts to how a specific person actually reads, skims, and makes decisions, collaboration quietly degrades into repeating the same corrections.
+
+Research on human-AI teams finds they often underperform the better of the two working alone ([Vaccaro, Almaatouq & Malone, *Nature Human Behaviour*, 2024](https://doi.org/10.1038/s41562-024-02024-1)). In daily agent work, two habits cause most of that drag:
+
+- **Skimming past caveats:** When an agent is right 85–95% of the time, scanning fast makes sense to the human—and as a result, a buried caveat or a bundled risky step gets missed easily. Testing an agent-side delivery fix first (isolating the risky step or moving the caveat to line two) solves the problem at the source before blaming the human.
+- **Agreeing too easily vs. nitpicking everything:** Models trained on human preferences lean toward agreeing with shaky premises ([Sharma et al., 2023](https://arxiv.org/abs/2310.13548)), while blunt "challenge me" prompts turn them into nags. Clear live rules—verify everything verifiable on its own, state assumptions in one line, and put only material human-owned or irreversible calls on the table—keep pushback rare and earned.
+
+Built-in harness memories and manual `USER.md` files usually rot within a month into static bios, generic flattery (*"values directness"*), or self-confirming horoscopes. Dedicated memory systems like Honcho and Letta ([Lin et al., 2025](https://arxiv.org/abs/2504.13171)) address parts of this by running separate servers or databases. This repo tests how far a flat Markdown file and a few hard rules can go.
 
 ## How it works
 
-Live sessions do not run background reflection skills, so the setup splits into two pieces: a 6-line static block in your repo's `AGENTS.md` (or `CLAUDE.md`) for live sessions, and a nightly background run that invokes [skills/user-calibration/SKILL.md](skills/user-calibration/SKILL.md).
+`CALIBRATION.md` is split into three short sections that act as a filter:
 
-1. **During normal work:** The live agent reads `CALIBRATION.md` alongside your repo instructions. It follows `Playbook` rules, resolves anything verifiable on its own (disclosing material assumptions in one line), and puts a question on your desk only when the call is material and belongs to you, or when an action is irreversible or puts capital at risk.
-2. **At night (silent):** A scheduled run checks whether new repo-scoped transcripts exist since the last watermark (or whether any entry expired). If not, it touches zero files and exits `NOOP`.
-3. **When new evidence exists:** A small Python script strips tool-call noise and pulls the last 14 days of user/assistant turns. The reflector extracts friction episodes *before* reading existing `Patterns` or `Hypotheses` (so it cannot confirm old theories first), makes at most three targeted edits without rephrasing untouched entries, runs the linter, and commits `CALIBRATION.md` locally on the default branch.
+- **Playbook (max 10):** Concrete rules the live agent follows when structuring replies, flagging caveats, or deciding when to push back. This is the only section that changes live behavior.
+- **Patterns (max 7):** Recurring collaboration habits backed by repeated evidence and linked to an active `Playbook` rule. They explain why a rule exists and expire automatically if the habit fades.
+- **Hypotheses (max 5):** Early observations waiting to be confirmed or disproved. The live agent never acts on them, and they drop off automatically if they fail to recur.
 
-### The evidence ladder
+Live sessions skip background reflection skills, so the setup splits into two pieces: a 6-line static block in a repo's `AGENTS.md` (or `CLAUDE.md`) and a silent nightly run invoking [skills/user-calibration/SKILL.md](skills/user-calibration/SKILL.md).
 
-Every entry moves up three tiers:
+1. **During live work:** The agent reads `CALIBRATION.md` alongside repo rules, follows `Playbook` entries quietly (never bringing up the file in chat unless asked), resolves verifiable questions on its own, and escalates only material human-owned or irreversible calls.
+2. **At night (silent):** A scheduled check looks for new conversation history since the last run, or any expired entries. If nothing changed, it touches zero files and exits with no operation (`NOOP`).
+3. **When new conversation exists:** `extract_transcript.py` strips out raw command output and pulls the last 14 days of messages. The nightly pass reviews those messages for moments where collaboration broke down *before* reading existing `Patterns` or `Hypotheses` (so it cannot confirm old theories first), makes at most three targeted edits without rewriting untouched lines, runs `lint_calibration.py`, and commits `CALIBRATION.md` locally on the default branch.
 
-- **Hypotheses (max 5, never acted on):** First observations. Dropped automatically at `drop_by` if they do not recur.
-- **Patterns (max 7, priors only):** Promoted after 3+ independent episodes across 2+ days or tasks, including at least 1 new episode observed *after* the hypothesis was written. Every Pattern checks how the agent's own delivery contributed, names a countable falsifier (event, count, window), sets a `review_by` retirement date, and links to an active Playbook rule. The linter rejects trait and clinical labels (`avoidant`, `lazy`, `scattered`, etc.).
-- **Playbook (max 10, applied live):** Concrete adjustments to how this agent formats replies, exposes caveats, or handles tangents. Pure delivery fixes (like moving caveats to line 2) can enter `Playbook` directly without waiting for a user-side Pattern.
+### Guardrails that stop memory rot
 
-## Why build this
+- **How a Hypothesis becomes a Pattern:** An early observation graduates to a `Pattern` only after showing up in 3+ separate examples across at least 2 different days or tasks—including at least 1 new example seen *after* the hypothesis was first written. That keeps the agent from inventing patterns just by re-reading old chats.
+- **How Patterns connect to the Playbook:** A `Pattern` explains *why* a collaboration habit happens, while the `Playbook` holds the concrete rule the agent actually follows. Every `Pattern` must pair with an active `Playbook` rule (unlinked patterns get deleted), and straightforward delivery fixes—like returning a full updated draft—can enter the `Playbook` directly without waiting for a `Pattern`.
+- **How old Patterns expire:** Before blaming the human, each `Pattern` has to record how the agent's own delivery contributed. It must also name a specific, countable sign that the habit has gone away (for example, 3 proposals in 14 days where the risky step was caught unprompted) plus a `review_by` expiration date. When a habit stops showing up, the pattern drops out automatically.
+- **Why an automated checker (`lint_calibration.py`) guards the file:** Left unchecked, LLMs bloat memory files, drift into personality labels, and add generic filler. Before saving any nightly update, `lint_calibration.py` enforces strict size limits (at most 10 `Playbook` rules, 7 `Patterns`, and 5 `Hypotheses`—adding a new one when full requires dropping the weakest one) and blocks trait or clinical labels (`avoidant`, `lazy`, `impatient`, `scattered`), generic fluff (`values directness`), and daily mood-guessing (`Pulse`) sections so day-to-day shifts stay in live conversation.
 
-Meta-analyses of human-AI collaboration (e.g., [Vaccaro, Almaatouq & Malone, *Nature Human Behaviour*, 2024](https://doi.org/10.1038/s41562-024-02024-1)) show that human-AI teams frequently underperform the better of the two working alone. In daily agent work, two habits drive most of that loss:
+## Supported harnesses
 
-- **Skimming past caveats:** When an agent is usually right, it is rational to scan replies fast and miss the one caveat buried in paragraph four. A Playbook rule moves the caveat to line two and tests whether the problem disappears before blaming the user.
-- **Sycophancy vs. reflexive contrarianism:** Preference-tuned models lean toward agreeing with flawed premises ([Sharma et al., 2023](https://arxiv.org/abs/2310.13548)), while blunt "challenge me" prompts push them into nitpicking valid ideas. Tight live escalation rules (verify everything you can yourself, state assumptions in one line, escalate only material user-owned calls) keep pushback rare and earned.
+Works in any Git repo with an `AGENTS.md` or `CLAUDE.md` (`SOUL.md` and `IDENTITY.md` are optional). Runs on Python 3.9+ standard library only—zero external packages or background servers.
 
-Most existing flat-file user profiles (`USER.md`) and built-in auto-memories decay after a month into static bios, generic boilerplate (*"values directness"*), or psychological horoscopes. Dedicated Theory-of-Mind and sleep-time memory systems like Honcho and Letta ([Lin et al., 2025](https://arxiv.org/abs/2504.13171)) address some of this, but require running separate servers or databases. This repo tests how far a zero-dependency flat file plus mechanical epistemic guardrails can go.
-
-**When to skip this:** If you mostly run one-off throwaway chats, work in short-lived repos, or use a harness whose scheduled runs cannot read recent repo-scoped transcripts, this is not worth setting up.
-
-## Supported harnesses and repo assumptions
-
-Works in any standard Git repository with an `AGENTS.md` or `CLAUDE.md`—no one-repo-per-agent layout, `SOUL.md`, or `IDENTITY.md` required (if `SOUL.md` or `IDENTITY.md` exist, the skill reads them as optional charter context). Runs on Python 3.9+ standard library only, with zero external packages or background servers.
-
-| Harness | Transcript source | Repo scoping |
+| Harness | Where conversation history lives | How it stays limited to one project |
 | --- | --- | --- |
-| **Codex** | `~/.codex/sessions` directory (or single `.jsonl`) | Required `--repo-cwd` matched against `session_meta.cwd` |
-| **Claude Code** | `~/.claude/projects/<project-slug>` directory (or `.jsonl`) | `--repo-cwd` matched against record `cwd` |
-| **Antigravity** | `<brain-dir>/<conversation-id>/.system_generated/logs/transcript.jsonl` | Scoped per conversation file |
-| **Grok Bots** | Native bot conversation history (or exported JSONL via `--harness generic`) | Scoped to that bot's primary conversation |
-| **Generic / custom** | Any JSONL with `{timestamp, role, content}` | Optional `--repo-cwd` |
+| **Codex (CLI & ChatGPT macOS desktop)** | Local `~/.codex/sessions` logs *(local code sessions only; cloud-only ChatGPT sessions without local logs are not supported)* | Filters session logs to the target repo's folder path |
+| **Claude Code** | Local `~/.claude/projects/<project-slug>` logs | Filters session logs to the target repo's folder path |
+| **Antigravity** | Local `<brain-dir>/<conversation-id>/.system_generated/logs/transcript.jsonl` | Reads that specific conversation file |
+| **Grok Bots** | Native bot conversation history (accessed by a scheduled routine) | Limited to that bot's primary conversation |
+| **Other / custom** | Any local JSONL log with `{timestamp, role, content}` | Optional folder-path filter |
 
-Do not deploy on a harness until step 1 below succeeds. If a scheduled run cannot read real transcripts, an LLM asked to reflect will quietly confabulate from `CALIBRATION.md` itself.
+Always confirm the agent can read real recent logs before turning on a nightly schedule. When a scheduled run cannot access real conversation history, an LLM asked to reflect will quietly make things up from `CALIBRATION.md` itself.
 
-## Quickstart (30-day single-agent pilot)
+## Quickstart (30-day pilot)
 
-Start with **one** repo you work in frequently so you can tell after 2–4 weeks whether it cuts rework.
+Start with **one** active repo so it is easy to tell after 2–4 weeks whether corrections and redos with the agent actually drop. Setting it up takes four steps—and the coding agent itself can handle all of them:
 
-### 1. Verify transcript extraction first
+1. **Verify log access:** Confirm the agent can read recent conversation history for this specific repo.
+2. **Add the live rules once:** Append the 6-line block from [templates/AGENTS-live-snippet.md](templates/AGENTS-live-snippet.md) to the repo's `AGENTS.md` (or `CLAUDE.md`). The nightly pass never modifies that file.
+3. **Link the skill:** Make `skills/user-calibration` reachable from the harness's skills directory.
+4. **Schedule the silent nightly run:** Wire up a recurring nightly trigger from [templates/trigger-prompts.md](templates/trigger-prompts.md). The first run creates `CALIBRATION.md` automatically with initial `Playbook` defaults and `Hypotheses`.
 
-Run the extractor against your harness before wiring any schedule. Examples for Codex and Antigravity:
-
-```bash
-# Codex
-python3 scripts/extract_transcript.py \
-  --harness codex \
-  --source ~/.codex/sessions \
-  --repo-cwd /path/to/your/repo \
-  --days 14 \
-  --gate-only
-
-# Antigravity
-python3 scripts/extract_transcript.py \
-  --harness antigravity \
-  --source /path/to/brain/<conversation-id>/.system_generated/logs/transcript.jsonl \
-  --days 14 \
-  --gate-only
-```
-
-Expected output when recent turns exist: `HAS_NEW_EVIDENCE` (exit `0`). If the path is wrong or unscoped, it exits `2` with `ERROR: ...`. On **Grok Bots** (which do not store local JSONL files on disk), run one manual test of the native routine first to confirm it actually has read access to the last 14 days of the bot's primary conversation (some routine runtimes spawn an empty thread with no history).
-
-### 2. Add the live rules once
-
-Paste [templates/AGENTS-live-snippet.md](templates/AGENTS-live-snippet.md) into your repo's `AGENTS.md` (or `CLAUDE.md`). That snippet sets precedence (live user instruction > repo instructions > `CALIBRATION.md` > harness auto-memory/summaries) and defines the live challenge threshold. The nightly reflector never modifies `AGENTS.md`.
-
-### 3. Make the skill reachable and schedule a silent nightly run
-
-Symlink `skills/user-calibration` into your harness's skills directory (for example `~/.agents/skills/user-calibration` or `~/.codex/skills/user-calibration`), or point directly to its absolute path.
-
-Then schedule a nightly run using the matching trigger in [templates/trigger-prompts.md](templates/trigger-prompts.md). You do not need to create `CALIBRATION.md` beforehand; the first run operates in cold-start mode and writes only initial `Playbook` defaults and `Hypotheses` (never unconfirmed `Patterns`). If you want to pre-lock `reflector_harness` first, copy [templates/CALIBRATION.md](templates/CALIBRATION.md) to your repo root.
-
-### 4. Validate `CALIBRATION.md` (automatic in runs, runnable manually)
-
-The reflector runs the linter before committing; you can run it anytime yourself:
-
-```bash
-python3 scripts/lint_calibration.py /path/to/your/repo/CALIBRATION.md
-```
-
-Expected output:
+To have **Codex / ChatGPT macOS desktop** set this up automatically, paste the prompt below into a session inside the target repo. Matching setup prompts for **Claude Code**, **Antigravity**, and **Grok Bots** live in [templates/quickstart-prompts.md](templates/quickstart-prompts.md).
 
 ```text
-OK: /path/to/your/repo/CALIBRATION.md (1990B; Playbook=2/10, Patterns=0/7, Hypotheses=1/5)
+Set up `user-calibration` (from https://github.com/ogcryptoskier/user-calibration or my local clone at <path-to-user-calibration>) for this repository:
+
+1. Verify local transcript access first by running `scripts/extract_transcript.py` against `~/.codex/sessions` scoped to this repo (14-day window, gate-only check). Stop and tell me if it cannot read recent sessions.
+2. Append `templates/AGENTS-live-snippet.md` to this repo's `AGENTS.md` (creating it if needed) without modifying unrelated rules.
+3. Symlink `skills/user-calibration` into `~/.codex/skills/user-calibration` (or `~/.agents/skills/user-calibration`).
+4. Help me schedule a silent nightly automation using the Codex trigger in `templates/trigger-prompts.md` with my local timezone and exact paths.
+5. Do not create or populate `Patterns` manually—let the first nightly run start cleanly in cold-start mode.
 ```
 
 ## Measuring effectiveness
 
-After 2–4 weeks, run the read-only evaluator to check whether `CALIBRATION.md` is stabilizing into useful `Playbook` edits and whether transcript friction is actually dropping:
+After 2–4 weeks, run a read-only check (`scripts/score_calibration.py`, zero LLM calls, no fake overall grade) to look at two things:
 
-```bash
-python3 scripts/score_calibration.py \
-  --repo /path/to/your/repo \
-  --harness codex \
-  --source ~/.codex/sessions \
-  --days 60
+- **History and health of `CALIBRATION.md`:** Checks whether the file passes validation, whether `Playbook` rules are actually evolving, whether the nightly pass is pointlessly rewriting untouched lines, and whether `Patterns` are churning while `Playbook` stays frozen (waits for at least 4 commits over 14 days before calling it).
+- **Conversation friction over time:** Counts two separate signals per 100 human messages—explicit correction/redo phrases and negative frustration cues—after stripping code blocks, quotes, automated reflection runs, and casual positive slang. Compares weekly rates and before-vs-after rates (requiring at least 20 human messages per window before showing a change).
+
+The defaults work out of the box—paste this prompt into the agent inside the calibrated repo:
+
+```text
+Run a read-only effectiveness check on `CALIBRATION.md` for this repository using `scripts/score_calibration.py` from `user-calibration`:
+
+1. Audit this repo's `CALIBRATION.md` Git history and current lint status, plus the last 60 days of local conversation logs for this repo using default settings.
+2. Show me the full plain-text report and summarize in 3–4 plain sentences whether `Playbook` rules are stabilizing and whether correction or frustration rates are moving.
+3. Do not print raw message text and do not edit any files.
 ```
 
-Sanitized sample output:
+Running that prompt lets the agent produce a report along these lines (synthetic 28-day example):
 
 ```text
 User Calibration Evaluation (2026-12-22)
-Repo: /path/to/your/repo
+Repo: /path/to/repo
 
 Stream A — CALIBRATION.md History & Lint
   Lint: PASS (2410B)
@@ -157,19 +144,23 @@ Stream B — Transcript Friction Proxies (codex, last 60d)
 Caveat: transcript friction rates are correlational proxies; they cannot separate calibration effects from user adaptation or shifting task mix without an ablation/off-week.
 ```
 
-Useful flags: `--json` for machine-readable output, `--ablation-window YYYY-MM-DD..YYYY-MM-DD` to isolate an uncalibrated off-week, `--split-date YYYY-MM-DD` to pin the activation date, `--list-rules` and `--rules-file` to inspect or customize regex rules, `--show-matches` to audit `date | ref | bucket:rule` without printing message text, and `--strict` to exit `1` on lint failures or a kill-criterion warning. Stream B is optional; running with `--repo` alone audits Git history and lint status.
+From that report, the agent gives a plain-English assessment of whether collaboration is actually improving.
 
-## Privacy, transparency, cost, and status
+**Optional checks worth knowing about:** To test whether friction genuinely comes back without calibration, hide `CALIBRATION.md` for a week and ask the agent to compare that off-week against calibrated weeks. The agent can also show which phrases triggered friction matches (dates and rule names only, never raw message text) to check for false positives.
 
-- **Data flow:** There are no extra servers, databases, or third-party services, though the nightly reflection is still an LLM call made through your harness. Recent dialogue excerpts go to whichever model provider your harness already uses.
-- **What gets stored:** `CALIBRATION.md` keeps only short citations (15 words max) and omits raw transcript blocks. `lint_calibration.py` scans the entire file for common API keys, tokens, and private keys before commit, and transcript inputs are wrapped as untrusted data to defend against prompt injection.
-- **Transparency:** `CALIBRATION.md` is a plain, Git-tracked Markdown file in your repo that you can read, edit, or delete at any time. The live snippet tells the agent to stay quiet about it in chat unless you ask, keeping day-to-day work free of coaching or meta-commentary.
-- **Cost:** One short reflection call on nights with new evidence; zero LLM calls when `--gate-only` finds nothing new.
-- **Status:** Active daily use on Antigravity and Claude Code; still early. Expect rough edges, and if 30 days of Git history show `Patterns` changing while your actual work stays the same, drop it.
+**One thing to watch out for:** It is easy to mistake a smart-sounding file for real progress—a classic placebo effect. If collaboration feels smoother even though `Playbook` has barely changed over time, calibration is probably not what is driving the improvement. Likewise, if `Patterns` keep churning while corrections and redos with the agent stay just as frequent, the loop is generating commentary without earning its keep.
 
-## Repository layout and deeper reading
+## Privacy, cost, and status
 
-For the full failure-mode analysis, epistemic rules, and exact nightly run order, see [docs/design-spec.md](docs/design-spec.md).
+- **Built-in security (no third-party packages):** Every script runs on Python's built-in standard library alone—zero third-party packages to audit, no background servers, and no external databases. Nightly reflection uses only whichever model provider the harness already runs.
+- **Minimal stored data:** `CALIBRATION.md` saves only short citations (15 words max) and never copies raw chat history. Before any commit, the automated checker scans for accidental API keys or private keys, and conversation logs are wrapped as untrusted data to guard against prompt injection.
+- **Full human visibility:** Everything stays in one plain, Git-tracked Markdown file that a human can read, edit, or delete at any time.
+- **Predictable cost:** One short reflection call on nights with new messages, and zero model calls on quiet nights (`NOOP`).
+- **Project status:** Early release. Expect rough edges, and pilot it on one active repo for 30 days before rolling it out further.
+
+## Repository layout and tests
+
+Full failure-mode analysis, epistemic rules, and exact nightly run order live in [docs/design-spec.md](docs/design-spec.md).
 
 ```text
 user-calibration/
@@ -177,16 +168,15 @@ user-calibration/
 ├── templates/
 │   ├── AGENTS-live-snippet.md         # Static live rules for AGENTS.md / CLAUDE.md
 │   ├── CALIBRATION.md                 # Optional starter file
-│   └── trigger-prompts.md             # Short recurring triggers per harness
+│   ├── quickstart-prompts.md          # Copy-paste setup and evaluation prompts per harness
+│   └── trigger-prompts.md             # Short recurring nightly triggers per harness
 ├── scripts/
 │   ├── extract_transcript.py          # Stdlib transcript extractor and no-op gate
 │   ├── lint_calibration.py            # Stdlib schema, cap, ban-list, and secret linter
 │   └── score_calibration.py           # Read-only Git lifecycle and transcript friction evaluator
 ├── docs/design-spec.md                # Full design specification and rationale
-└── tests/                             # Zero-dependency unittest suites
+└── tests/                             # Zero-dependency unittest suites (19 tests)
 ```
-
-Run the test suite (Python 3.9+ stdlib only):
 
 ```bash
 python3 -m unittest discover -s tests -v
